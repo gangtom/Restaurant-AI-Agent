@@ -1,6 +1,6 @@
 # Product Requirements Document: Mercer & Vine Hospitality — Multilingual Voice Concierge
 
-**Author:** Venkata Narsi Reddy Gangula  
+**Author:** Narsi G  
 **Status:** Approved for Build  
 **Target Scope:** Senior Staff Data Science & AI Product Management Portfolio System  
 **Budget Constraint:** $0 Cloud Spend (100% Local + Free-Tier APIs)
