@@ -158,3 +158,24 @@ def test_ollama_native_tool_call_parses_structured_arguments() -> None:
     assert tool_args["reservation_date"] == "2026-12-18"
     assert tool_args["source_timezone"] == "EST"
     assert tool_args["party_size"] == 10
+
+
+def test_tools_execute_handles_json_null_llm_arguments(tmp_path: Path) -> None:
+    db_path = tmp_path / "null_args.db"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+    tools = ConciergeTools(db_path=db_path)
+
+    res = tools.execute(
+        "create_reservation",
+        {
+            "outlet_id": "sf_jackson_sq",
+            "party_size": None,
+            "start_time": None,
+            "reservation_date": None,
+            "guest_name": None,
+            "guest_contact": None,
+        },
+    )
+    assert res.data["success"] is True
+    assert res.data["reservation"]["party_size"] == 2
+

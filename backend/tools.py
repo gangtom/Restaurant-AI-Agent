@@ -112,6 +112,30 @@ class ToolExecutionResult:
     latency_ms: float = 0.0
 
 
+def _safe_int(value: Any, default: int) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_str(value: Any, default: str = "") -> str:
+    if value is None:
+        return default
+    text = str(value).strip()
+    return text if text else default
+
+
+def _safe_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    return [str(v) for v in value if v is not None]
+
+
 class ConciergeTools:
     """Single deterministic tool facade shared by Native Live & Cascaded pipelines."""
 
@@ -131,17 +155,17 @@ class ConciergeTools:
     def execute(self, tool_name: str, args: dict[str, Any]) -> ToolExecutionResult:
         """Execute a named concierge tool deterministically and capture telemetry metadata."""
         t0 = time.perf_counter()
-        outlet_raw = str(args.get("outlet_id", "nyc_soho"))
+        outlet_raw = _safe_str(args.get("outlet_id"), "nyc_soho")
         outlet_id = normalize_outlet_id(outlet_raw) or outlet_raw
         outlet_label = OUTLET_DISPLAY_NAMES.get(outlet_id, outlet_id)
 
         if tool_name == "check_dish_safety":
             assessment = self.ontology.check_dish_safety(
                 outlet_id=outlet_id,
-                dish_id_or_name=str(args.get("dish_name", "")),
-                allergens=list(args.get("allergens", [])),
-                severity=str(args.get("severity", "standard")),
-                language=str(args.get("language", "en")),
+                dish_id_or_name=_safe_str(args.get("dish_name"), ""),
+                allergens=_safe_list(args.get("allergens")),
+                severity=_safe_str(args.get("severity"), "standard"),
+                language=_safe_str(args.get("language"), "en"),
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
             return ToolExecutionResult(
@@ -158,10 +182,10 @@ class ConciergeTools:
         if tool_name == "find_safe_dishes":
             report = self.ontology.find_safe_dishes(
                 outlet_id=outlet_id,
-                allergens=list(args.get("allergens", [])),
-                category=args.get("category"),
-                severity=str(args.get("severity", "standard")),
-                language=str(args.get("language", "en")),
+                allergens=_safe_list(args.get("allergens")),
+                category=args.get("category") or None,
+                severity=_safe_str(args.get("severity"), "standard"),
+                language=_safe_str(args.get("language"), "en"),
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
 
@@ -217,8 +241,9 @@ class ConciergeTools:
             policy = self.booking.get_outlet_policy(outlet_id)
             outlet_tz = policy.timezone if policy else "America/New_York"
             tz_abbr = IANA_TO_ABBR.get(outlet_tz, outlet_tz)
-            raw_time = str(args.get("start_time", "19:30"))
-            raw_date = str(args.get("reservation_date", ""))
+            raw_time = _safe_str(args.get("start_time"), "19:30")
+            raw_date = _safe_str(args.get("reservation_date"), date.today().isoformat())
+            party = _safe_int(args.get("party_size"), 2)
             local_time, local_date, tz_note = convert_time_to_outlet_tz(
                 raw_time, raw_date, args.get("source_timezone"), outlet_tz
             )
@@ -226,11 +251,10 @@ class ConciergeTools:
                 outlet_id=outlet_id,
                 reservation_date=local_date,
                 start_time=local_time,
-                party_size=int(args.get("party_size", 2)),
+                party_size=party,
                 prefer_pdr=bool(args.get("prefer_pdr", False)),
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
-            party = int(args.get("party_size", 2))
             adata = avail.model_dump()
             adata["timezone_abbr"] = tz_abbr
             if tz_note:
@@ -248,24 +272,24 @@ class ConciergeTools:
             policy = self.booking.get_outlet_policy(outlet_id)
             outlet_tz = policy.timezone if policy else "America/New_York"
             tz_abbr = IANA_TO_ABBR.get(outlet_tz, outlet_tz)
-            raw_time = str(args.get("start_time", "19:30"))
-            raw_date = str(args.get("reservation_date", ""))
+            raw_time = _safe_str(args.get("start_time"), "19:30")
+            raw_date = _safe_str(args.get("reservation_date"), date.today().isoformat())
+            party = _safe_int(args.get("party_size"), 2)
             local_time, local_date, tz_note = convert_time_to_outlet_tz(
                 raw_time, raw_date, args.get("source_timezone"), outlet_tz
             )
             res = self.booking.create_reservation(
                 outlet_id=outlet_id,
-                guest_name=str(args.get("guest_name", "Valued Guest")),
-                guest_contact=str(args.get("guest_contact", "guest@mercerandvine.com")),
+                guest_name=_safe_str(args.get("guest_name"), "Valued Guest"),
+                guest_contact=_safe_str(args.get("guest_contact"), "guest@mercerandvine.com"),
                 reservation_date=local_date,
                 start_time=local_time,
-                party_size=int(args.get("party_size", 2)),
-                special_requests=str(args.get("special_requests", "")),
-                language=str(args.get("language", "en")),
+                party_size=party,
+                special_requests=_safe_str(args.get("special_requests"), ""),
+                language=_safe_str(args.get("language"), "en"),
                 prefer_pdr=bool(args.get("prefer_pdr", False)),
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
-            party = int(args.get("party_size", 2))
             rdata = res.model_dump()
             rdata["timezone_abbr"] = tz_abbr
             if tz_note:
@@ -285,7 +309,7 @@ class ConciergeTools:
             )
 
         if tool_name == "get_reservation":
-            code = str(args.get("confirmation_code", "")).strip()
+            code = _safe_str(args.get("confirmation_code"), "")
             rec = self.booking.get_reservation(code) if code else None
             elapsed = (time.perf_counter() - t0) * 1000.0
             return ToolExecutionResult(
@@ -300,11 +324,16 @@ class ConciergeTools:
             )
 
         if tool_name == "modify_reservation":
+            new_party = (
+                _safe_int(args.get("new_party_size"), 0)
+                if args.get("new_party_size") is not None
+                else None
+            )
             res = self.booking.modify_reservation(
-                confirmation_code=str(args.get("confirmation_code", "")),
-                new_date=args.get("new_date"),
-                new_time=args.get("new_time"),
-                new_party_size=int(args["new_party_size"]) if args.get("new_party_size") else None,
+                confirmation_code=_safe_str(args.get("confirmation_code"), ""),
+                new_date=args.get("new_date") or None,
+                new_time=args.get("new_time") or None,
+                new_party_size=new_party if new_party else None,
                 special_requests=args.get("special_requests"),
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
@@ -316,7 +345,7 @@ class ConciergeTools:
             )
 
         if tool_name == "cancel_reservation":
-            res = self.booking.cancel_reservation(str(args.get("confirmation_code", "")))
+            res = self.booking.cancel_reservation(_safe_str(args.get("confirmation_code"), ""))
             elapsed = (time.perf_counter() - t0) * 1000.0
             return ToolExecutionResult(
                 tool_name=tool_name,
@@ -326,8 +355,8 @@ class ConciergeTools:
             )
 
         if tool_name == "request_host_callback":
-            guest_contact = str(args.get("guest_contact", "")).strip()
-            reason = str(args.get("reason", "Special dining request")).strip()
+            guest_contact = _safe_str(args.get("guest_contact"), "")
+            reason = _safe_str(args.get("reason"), "Special dining request")
             policy = self.booking.get_outlet_policy(outlet_id)
             rest_phone = policy.phone if policy else ""
             elapsed = (time.perf_counter() - t0) * 1000.0
