@@ -71,9 +71,34 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
 }) => {
   const [input, setInput] = useState("");
   const [isListening, setIsListening] = useState(false);
-  const recognitionRef = useRef<unknown>(null);
+  const [liveTranscript, setLiveTranscript] = useState("");
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const silenceTimerRef = useRef<number | null>(null);
+  const accumulatedTranscriptRef = useRef<string>("");
+  const hasSentRef = useRef<boolean>(false);
+
+  const SILENCE_TIMEOUT_MS = 1500;
 
   const activeOutlet = outlets.find((o) => o.id === selectedOutletId) ?? outlets[0];
+
+  const clearSilenceTimer = () => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  };
+
+  const finalizeAndSendTranscript = () => {
+    clearSilenceTimer();
+    const finalSpoken = accumulatedTranscriptRef.current.trim();
+    accumulatedTranscriptRef.current = "";
+    setLiveTranscript("");
+    setIsListening(false);
+    if (finalSpoken && !hasSentRef.current) {
+      hasSentRef.current = true;
+      onSendText(finalSpoken);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -96,32 +121,72 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
     }
 
     if (isListening && recognitionRef.current) {
-      (recognitionRef.current as { stop: () => void }).stop();
-      setIsListening(false);
+      // Manual stop: immediately send whatever the guest has spoken so far
+      recognitionRef.current.stop();
+      finalizeAndSendTranscript();
       return;
     }
 
     const recognition = new (SpeechRecognitionCtor as new () => {
       lang: string;
+      continuous: boolean;
       interimResults: boolean;
       maxAlternatives: number;
-      onresult: (event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+      onresult: (event: {
+        results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }>;
+      }) => void;
       onerror: () => void;
       onend: () => void;
       start: () => void;
       stop: () => void;
     })();
     recognition.lang = selectedOutletId === "mia_brickell" ? "es-US" : "en-US";
-    recognition.interimResults = false;
+    recognition.continuous = true;
+    recognition.interimResults = true;
     recognition.maxAlternatives = 1;
+
+    accumulatedTranscriptRef.current = "";
+    hasSentRef.current = false;
+    setLiveTranscript("");
+
     recognition.onresult = (event) => {
-      const spoken = event.results[0]?.[0]?.transcript;
-      if (spoken) {
-        onSendText(spoken);
+      let fullText = "";
+      for (let i = 0; i < event.results.length; i++) {
+        const segment = event.results[i]?.[0]?.transcript ?? "";
+        fullText += segment;
+      }
+      const trimmed = fullText.trim();
+      if (!trimmed) return;
+
+      accumulatedTranscriptRef.current = trimmed;
+      setLiveTranscript(trimmed);
+
+      // Wait for 1.5s of silence after the last spoken word before sending
+      clearSilenceTimer();
+      silenceTimerRef.current = window.setTimeout(() => {
+        recognition.stop();
+        finalizeAndSendTranscript();
+      }, SILENCE_TIMEOUT_MS);
+    };
+
+    recognition.onerror = () => {
+      clearSilenceTimer();
+      accumulatedTranscriptRef.current = "";
+      setLiveTranscript("");
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      // If recognition ends naturally (e.g. browser auto-stop), flush once
+      if (!hasSentRef.current && accumulatedTranscriptRef.current.trim()) {
+        finalizeAndSendTranscript();
+      } else {
+        clearSilenceTimer();
+        setLiveTranscript("");
+        setIsListening(false);
       }
     };
-    recognition.onerror = () => setIsListening(false);
-    recognition.onend = () => setIsListening(false);
+
     recognitionRef.current = recognition;
     setIsListening(true);
     recognition.start();
@@ -256,11 +321,17 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
               </div>
             </div>
 
-            {/* Live Ambient Status Card */}
-            {ambientStatus && (
+            {/* Live Ambient Status / Interim Speech Preview Card */}
+            {(isListening || ambientStatus) && (
               <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#B08D57]/25 bg-[#F4EFE6]/75 px-4 py-2.5 text-xs text-[#44403C]">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#B08D57]" />
-                <span className="italic">{ambientStatus}</span>
+                <span className="italic">
+                  {isListening
+                    ? liveTranscript
+                      ? `Hearing: "${liveTranscript}" (pause to send, or click mic to finish)`
+                      : "Listening… speak naturally and pause when finished."
+                    : ambientStatus}
+                </span>
               </div>
             )}
           </section>
