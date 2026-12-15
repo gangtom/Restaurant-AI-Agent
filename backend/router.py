@@ -745,16 +745,16 @@ class IntentRouter:
                 routing_ms=elapsed,
             )
 
-        # 4. General Greeting / Concierge fallback -> Local Ollama SLM
+        # 4. General Greeting / Concierge fallback -> Local Ollama SLM (no forced policy dump)
         elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
         return RouteDecision(
             intent="general_hospitality",
             router_target="ollama_slm",
-            routing_reason="Routine concierge greeting offloaded to local Ollama SLM",
+            routing_reason="Routine conversational turn offloaded to local Ollama SLM",
             language=language,
             outlet_id=outlet_id,
-            tool_name="get_outlet_policy",
-            tool_args={"outlet_id": outlet_id},
+            tool_name=None,
+            tool_args={},
             routing_ms=elapsed,
         )
 
@@ -928,10 +928,15 @@ async def try_ollama_native_tool_call(
     outlet_id: str,
     outlet_tz: str,
     memory: SessionMemory | None = None,
+    outlet_summary: str = "",
+    language: str = "en",
 ) -> tuple[str, dict[str, Any]] | None:
     """Attempt native Ollama /api/chat tool-calling for natural dates, negations, and intent.
 
-    Returns (tool_name, tool_args) if Ollama returns a valid tool call, else None.
+    Returns:
+      - (tool_name, tool_args) if Ollama calls a tool
+      - ("__direct_reply__", {"text": ...}) if Ollama answers a greeting/small-talk directly
+      - None if Ollama is unavailable
     """
     today = date.today()
     calendar_map = ", ".join(
@@ -948,16 +953,29 @@ async def try_ollama_native_tool_call(
         if memory and memory.active_allergens
         else "No allergens recorded yet."
     )
+    outlet_desc = outlet_summary or outlet_id
+    if language == "es":
+        lang_rule = "If replying directly without a tool, respond ONLY in Spanish."
+    elif language == "spanglish":
+        lang_rule = "If replying directly without a tool, respond naturally in warm English/Spanish."
+    else:
+        lang_rule = "If replying directly without a tool, respond ONLY in English."
+
     sys_msg = (
-        f"You are the tool-calling router for Mercer & Vine Hospitality. "
-        f"Upcoming 7-day calendar: {calendar_map}. Active outlet: {outlet_id} (timezone: {outlet_tz}). "
-        f"{code_hint} {allergen_hint} "
-        "Choose the single best tool to answer the guest. "
-        "Use the 7-day calendar map to pass exact YYYY-MM-DD dates and 24-hour HH:MM times. "
-        "Do NOT invent missing dates, times, party sizes, or phone numbers; omit them or pass null. "
-        "Respect negations (e.g., 'not at 17:30' means do NOT pass 17:30). "
-        "NEVER call create_reservation for read-only questions ('Did I make a reservation yet?', 'Is 12 PM available?'). "
-        "Pass source_timezone (e.g., 'EST', 'PST') whenever the guest states a timezone."
+        f"You are the Mercer & Vine Hospitality Voice Concierge for {outlet_desc} "
+        f"(outlet_id={outlet_id}, timezone={outlet_tz}). "
+        f"Upcoming 7-day calendar: {calendar_map}. {code_hint} {allergen_hint} "
+        "WHEN TO CALL A TOOL: Call a tool ONLY when the guest asks about reservations, availability, "
+        "allergens/dietary safety, host callbacks, or specific restaurant policies (hours, dress code, "
+        "valet, corkage, cuisine, address, private dining). "
+        "WHEN NOT TO CALL A TOOL: For casual greetings ('Hello, how are you?'), small talk, "
+        "thank-yous, or conversational/meta questions ('What did I just ask?'), do NOT call any tool — "
+        f"reply warmly and naturally in 1-2 concise sentences. {lang_rule} "
+        "When calling a tool: use the 7-day calendar map for exact YYYY-MM-DD dates and 24-hour HH:MM times; "
+        "do NOT invent missing dates, times, party sizes, or phone numbers (omit or pass null); "
+        "respect negations ('not at 17:30' means do NOT pass 17:30); "
+        "NEVER call create_reservation for read-only questions; "
+        "pass source_timezone (e.g., 'EST', 'PST') whenever the guest states a timezone."
     )
     messages: list[dict[str, Any]] = [{"role": "system", "content": sys_msg}]
     if memory:
@@ -976,23 +994,25 @@ async def try_ollama_native_tool_call(
                     "tools": ConciergeTools.ollama_tool_schemas(),
                     "stream": False,
                     "keep_alive": "10m",
-                    "options": {"temperature": 0.0, "num_predict": 120},
+                    "options": {"temperature": 0.1, "num_predict": 120},
                 },
             )
             if resp.status_code != 200:
                 return None
             msg = resp.json().get("message", {})
             tool_calls = msg.get("tool_calls") or []
-            if not tool_calls:
-                return None
-            fn = tool_calls[0].get("function", {})
-            name = str(fn.get("name", "")).strip()
-            raw_args = fn.get("arguments", {})
-            if isinstance(raw_args, str):
-                raw_args = json.loads(raw_args)
-            if name and isinstance(raw_args, dict):
-                raw_args.setdefault("outlet_id", outlet_id)
-                return name, raw_args
+            if tool_calls:
+                fn = tool_calls[0].get("function", {})
+                name = str(fn.get("name", "")).strip()
+                raw_args = fn.get("arguments", {})
+                if isinstance(raw_args, str):
+                    raw_args = json.loads(raw_args)
+                if name and isinstance(raw_args, dict):
+                    raw_args.setdefault("outlet_id", outlet_id)
+                    return name, raw_args
+            direct_content = str(msg.get("content", "")).strip()
+            if direct_content:
+                return "__direct_reply__", {"text": direct_content}
     except (httpx.HTTPError, OSError, ValueError) as exc:
         logger.debug("Ollama native tool-calling unavailable (%s); using deterministic fallback.", exc)
     return None
@@ -1008,7 +1028,6 @@ STRUCTURED_FACTUAL_TOOLS = frozenset(
         "modify_reservation",
         "cancel_reservation",
         "request_host_callback",
-        "get_outlet_policy",
     }
 )
 

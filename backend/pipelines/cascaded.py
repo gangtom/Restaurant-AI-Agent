@@ -263,24 +263,36 @@ class CascadedPipeline:
         # 2. SLM / LLM Intent Routing + Native Ollama Tool-Calling when Ollama is live
         decision = self.router.route(transcript, active_outlet_id=outlet_id, memory=memory)
         native_tool_called = False
+        direct_reply_text: str | None = None
         if self.force_unrouted:
             decision.router_target = "gemini-3.8-flash"
             decision.routing_reason = "Unrouted ablation baseline (all turns routed to gemini-3.8-flash)"
         elif decision.router_target == "ollama_slm" and not decision.intent.startswith("allergen_"):
             policy = self.tools.booking.get_outlet_policy(decision.outlet_id)
             outlet_tz = policy.timezone if policy else "America/New_York"
+            outlet_summary = (
+                f"{policy.name} ({policy.cuisine})" if policy else decision.outlet_id
+            )
             native_call = await try_ollama_native_tool_call(
                 user_text=transcript,
                 outlet_id=decision.outlet_id,
                 outlet_tz=outlet_tz,
                 memory=memory,
+                outlet_summary=outlet_summary,
+                language=decision.language,
             )
             if native_call is not None:
                 tool_name, tool_args = native_call
-                decision.tool_name = tool_name
-                decision.tool_args = tool_args
-                decision.routing_reason = "Native Ollama /api/chat tool-calling (1-call hybrid)"
-                native_tool_called = True
+                if tool_name == "__direct_reply__":
+                    direct_reply_text = str(tool_args.get("text", "")).strip()
+                    decision.tool_name = None
+                    decision.tool_args = {}
+                    decision.routing_reason = "Native Ollama /api/chat direct conversational reply (1-call)"
+                else:
+                    decision.tool_name = tool_name
+                    decision.tool_args = tool_args
+                    decision.routing_reason = "Native Ollama /api/chat tool-calling (1-call hybrid)"
+                    native_tool_called = True
 
         # 3. Deterministic Tool Execution (Ontology Graph / Atomic SQLite Booking)
         tool_result = None
@@ -296,13 +308,22 @@ class CascadedPipeline:
                 )
 
         # 4. 1-Call Hybrid Output / Routed LLM Synthesis + Faithfulness Guardrail
-        synth = await synthesize_with_routed_model(
-            user_text=transcript,
-            decision=decision,
-            tool_result=tool_result,
-            memory=memory,
-            native_tool_called=native_tool_called,
-        )
+        if direct_reply_text:
+            from backend.router import SynthesisResult
+
+            synth = SynthesisResult(
+                reply_text=direct_reply_text,
+                llm_ms=round((time.perf_counter() - t_start) * 1000.0 - stt_ms, 2),
+                fallback_used=False,
+            )
+        else:
+            synth = await synthesize_with_routed_model(
+                user_text=transcript,
+                decision=decision,
+                tool_result=tool_result,
+                memory=memory,
+                native_tool_called=native_tool_called,
+            )
         reply_text = synth.reply_text
         llm_ms = synth.llm_ms
         fallback_used = synth.fallback_used
