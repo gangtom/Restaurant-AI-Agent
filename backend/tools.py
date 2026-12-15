@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from backend.booking_engine import DEFAULT_DB_PATH, BookingEngine
+from backend.booking_engine import DEFAULT_DB_PATH, BookingEngine, hhmm_to_minutes
 from backend.ontology_engine import (
     CulinaryOntologyEngine,
     SafetyVerdict,
@@ -82,7 +82,9 @@ def convert_time_to_outlet_tz(
         src_zone = ZoneInfo(src_iana)
         dst_zone = ZoneInfo(outlet_iana_tz)
         d = date.fromisoformat(reservation_date) if reservation_date else date.today()
-        hours, minutes = map(int, hhmm.split(":"))
+        total_min = hhmm_to_minutes(hhmm)
+        hours, minutes = divmod(total_min, 60)
+        norm_hhmm = f"{hours:02d}:{minutes:02d}"
         dt_src = datetime(d.year, d.month, d.day, hours, minutes, tzinfo=src_zone)
         dt_dst = dt_src.astimezone(dst_zone)
         local_hhmm = dt_dst.strftime("%H:%M")
@@ -92,7 +94,7 @@ def convert_time_to_outlet_tz(
         src_abbr = key if key in TIMEZONE_ALIASES else dt_src.tzname() or src_iana
         dst_abbr = IANA_TO_ABBR.get(outlet_iana_tz, dt_dst.tzname() or outlet_iana_tz)
         note = (
-            f"{format_12h(hhmm)} {src_abbr} is "
+            f"{format_12h(norm_hhmm)} {src_abbr} is "
             f"{format_12h(local_hhmm)} {dst_abbr} ({local_hhmm} local outlet time)."
         )
         return local_hhmm, local_date, note

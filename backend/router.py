@@ -934,7 +934,10 @@ async def try_ollama_native_tool_call(
     Returns (tool_name, tool_args) if Ollama returns a valid tool call, else None.
     """
     today = date.today()
-    weekday = today.strftime("%A")
+    calendar_map = ", ".join(
+        f"{(today + timedelta(days=i)).strftime('%a')}={(today + timedelta(days=i)).isoformat()}"
+        for i in range(7)
+    )
     code_hint = (
         f"Active confirmation code in session: {memory.last_confirmation_code}."
         if memory and memory.last_confirmation_code
@@ -947,10 +950,11 @@ async def try_ollama_native_tool_call(
     )
     sys_msg = (
         f"You are the tool-calling router for Mercer & Vine Hospitality. "
-        f"Today is {weekday}, {today.isoformat()}. Active outlet: {outlet_id} (timezone: {outlet_tz}). "
+        f"Upcoming 7-day calendar: {calendar_map}. Active outlet: {outlet_id} (timezone: {outlet_tz}). "
         f"{code_hint} {allergen_hint} "
         "Choose the single best tool to answer the guest. "
-        "Convert natural dates like 'December 18th' or 'this Friday' to YYYY-MM-DD. "
+        "Use the 7-day calendar map to pass exact YYYY-MM-DD dates and 24-hour HH:MM times. "
+        "Do NOT invent missing dates, times, party sizes, or phone numbers; omit them or pass null. "
         "Respect negations (e.g., 'not at 17:30' means do NOT pass 17:30). "
         "NEVER call create_reservation for read-only questions ('Did I make a reservation yet?', 'Is 12 PM available?'). "
         "Pass source_timezone (e.g., 'EST', 'PST') whenever the guest states a timezone."
@@ -963,7 +967,7 @@ async def try_ollama_native_tool_call(
     messages.append({"role": "user", "content": user_text})
 
     try:
-        async with httpx.AsyncClient(timeout=3.5) as client:
+        async with httpx.AsyncClient(timeout=4.0) as client:
             resp = await client.post(
                 f"{OLLAMA_BASE_URL}/api/chat",
                 json={
@@ -971,7 +975,8 @@ async def try_ollama_native_tool_call(
                     "messages": messages,
                     "tools": ConciergeTools.ollama_tool_schemas(),
                     "stream": False,
-                    "options": {"temperature": 0.0},
+                    "keep_alive": "10m",
+                    "options": {"temperature": 0.0, "num_predict": 120},
                 },
             )
             if resp.status_code != 200:
@@ -993,18 +998,52 @@ async def try_ollama_native_tool_call(
     return None
 
 
+STRUCTURED_FACTUAL_TOOLS = frozenset(
+    {
+        "check_dish_safety",
+        "find_safe_dishes",
+        "create_reservation",
+        "check_availability",
+        "get_reservation",
+        "modify_reservation",
+        "cancel_reservation",
+        "request_host_callback",
+        "get_outlet_policy",
+    }
+)
+
+
 async def synthesize_with_routed_model(
     user_text: str,
     decision: RouteDecision,
     tool_result: ToolExecutionResult | None,
     memory: SessionMemory | None = None,
+    native_tool_called: bool = False,
 ) -> SynthesisResult:
-    """Generate a hospitality reply using the routed SLM/LLM + Faithfulness Guardrail."""
+    """Generate a hospitality reply using the 1-call hybrid flow + Faithfulness Guardrail.
+
+    When native_tool_called=True and a structured factual tool ran, renders the verified
+    deterministic template in < 1 ms (1 LLM call per turn, 0% output hallucination).
+    """
     t0 = time.perf_counter()
 
     # Hard safety invariant (GEMINI.md Rule #2):
     # Never let an LLM paraphrase away a deterministic abstention / host escalation.
     if tool_result and tool_result.escalate_to_host and tool_result.safety_verdict.startswith("ABSTAIN"):
+        reply = format_grounded_response(decision, tool_result)
+        return SynthesisResult(
+            reply_text=reply,
+            llm_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            fallback_used=False,
+        )
+
+    # 1-Call Hybrid Fast Path: Live SLM already handled NLU via native tool-calling;
+    # render rigid factual tool results deterministically (0% output hallucination, < 1 ms).
+    if (
+        native_tool_called
+        and tool_result is not None
+        and tool_result.tool_name in STRUCTURED_FACTUAL_TOOLS
+    ):
         reply = format_grounded_response(decision, tool_result)
         return SynthesisResult(
             reply_text=reply,
@@ -1035,7 +1074,7 @@ async def synthesize_with_routed_model(
     candidate_text = ""
     fallback_used = False
 
-    # Route 1: Local Ollama SLM via structured /api/chat
+    # Route 1: Local Ollama SLM via structured /api/chat (for open-ended turns)
     if decision.router_target == "ollama_slm":
         try:
             chat_messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
@@ -1052,7 +1091,8 @@ async def synthesize_with_routed_model(
                         "model": OLLAMA_MODEL,
                         "messages": chat_messages,
                         "stream": False,
-                        "options": {"temperature": 0.1},
+                        "keep_alive": "10m",
+                        "options": {"temperature": 0.1, "num_predict": 90},
                     },
                 )
                 if resp.status_code == 200:

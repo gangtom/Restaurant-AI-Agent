@@ -7,6 +7,7 @@ best-fit table sizing, and Private Dining Room (PDR) rules.
 
 from __future__ import annotations
 
+import re
 import secrets
 import sqlite3
 from datetime import UTC, datetime
@@ -30,8 +31,23 @@ OUTLET_CODE_PREFIX: dict[str, str] = {
 
 
 def hhmm_to_minutes(hhmm: str) -> int:
-    parts = hhmm.strip().split(":")
-    if len(parts) != 2:
+    """Parse 24h ('19:15', '19:15:00') or 12h ('7:15 PM', '7 PM') time strings to minutes."""
+    raw = hhmm.strip()
+    m12 = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(am|pm)", raw, re.IGNORECASE)
+    if m12:
+        hours = int(m12.group(1))
+        minutes = int(m12.group(2) or "0")
+        meridiem = m12.group(3).lower()
+        if not (1 <= hours <= 12 and 0 <= minutes <= 59):
+            raise ValueError(f"Time out of range: '{hhmm}'")
+        if meridiem == "pm" and hours != 12:
+            hours += 12
+        elif meridiem == "am" and hours == 12:
+            hours = 0
+        return hours * 60 + minutes
+
+    parts = raw.split(":")
+    if len(parts) not in (2, 3):
         raise ValueError(f"Invalid HH:MM time format: '{hhmm}'")
     hours, minutes = int(parts[0]), int(parts[1])
     if not (0 <= hours <= 23 and 0 <= minutes <= 59):

@@ -158,6 +158,7 @@ class CascadedPipeline:
 
         # 2. SLM / LLM Intent Routing + Native Ollama Tool-Calling when Ollama is live
         decision = self.router.route(transcript, active_outlet_id=outlet_id, memory=memory)
+        native_tool_called = False
         if self.force_unrouted:
             decision.router_target = "gemini-3.8-flash"
             decision.routing_reason = "Unrouted ablation baseline (all turns routed to gemini-3.8-flash)"
@@ -174,7 +175,8 @@ class CascadedPipeline:
                 tool_name, tool_args = native_call
                 decision.tool_name = tool_name
                 decision.tool_args = tool_args
-                decision.routing_reason = "Native Ollama /api/chat tool-calling on local SLM"
+                decision.routing_reason = "Native Ollama /api/chat tool-calling (1-call hybrid)"
+                native_tool_called = True
 
         # 3. Deterministic Tool Execution (Ontology Graph / Atomic SQLite Booking)
         tool_result = None
@@ -189,12 +191,13 @@ class CascadedPipeline:
                     {"type": "ambient_status", "status": tool_result.ambient_status}
                 )
 
-        # 4. Routed SLM/LLM Response Synthesis + Faithfulness Guardrail
+        # 4. 1-Call Hybrid Output / Routed LLM Synthesis + Faithfulness Guardrail
         synth = await synthesize_with_routed_model(
             user_text=transcript,
             decision=decision,
             tool_result=tool_result,
             memory=memory,
+            native_tool_called=native_tool_called,
         )
         reply_text = synth.reply_text
         llm_ms = synth.llm_ms

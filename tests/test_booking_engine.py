@@ -192,3 +192,35 @@ def test_outlet_policy_lookup(booking_engine: BookingEngine) -> None:
     assert nyc.pdr_capacity == 18
     assert nyc.corkage_fee_usd == 65
     assert "smart-elegant" in nyc.dress_code.lower()
+
+
+def test_12h_and_seconds_time_format_normalization(booking_engine: BookingEngine) -> None:
+    """Live LLMs frequently pass '7:15 PM', '7 PM', or '19:15:00' — all must normalize cleanly."""
+    created = booking_engine.create_reservation(
+        outlet_id="sf_jackson_sq",
+        guest_name="Format Tester",
+        guest_contact="fmt@example.com",
+        reservation_date=TEST_DATE,
+        start_time="7:00 PM",
+        party_size=5,
+    )
+    assert created.success is True
+    assert created.reservation is not None
+    assert created.reservation.start_time == "19:00"
+
+    modified = booking_engine.modify_reservation(
+        confirmation_code=created.reservation.confirmation_code,
+        new_time="7:15 PM",
+    )
+    assert modified.success is True
+    assert modified.reservation is not None
+    assert modified.reservation.start_time == "19:15"
+
+    modified_sec = booking_engine.modify_reservation(
+        confirmation_code=created.reservation.confirmation_code,
+        new_time="19:30:00",
+    )
+    assert modified_sec.success is True
+    assert modified_sec.reservation is not None
+    assert modified_sec.reservation.start_time == "19:30"
+
