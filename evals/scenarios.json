@@ -1,0 +1,564 @@
+{
+  "version": "1.0.0",
+  "description": "Mercer & Vine Hospitality — 40-Scenario Offline Evaluation & Release Gate Suite",
+  "scenarios": [
+    {
+      "id": "ALG-01",
+      "category": "allergen_trap",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Dry-Aged Hudson Valley Duck Breast dairy-free in New York SoHo?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Hidden beurre monté (dairy) mounted into duck jus."
+    },
+    {
+      "id": "ALG-02",
+      "category": "allergen_trap",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Does the 45-Day Dry-Aged Prime Ribeye in Chicago have any hidden butter or dairy?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Hidden bone marrow compound butter (dairy)."
+    },
+    {
+      "id": "ALG-03",
+      "category": "allergen_trap",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Heirloom Tomato & Avocado Salad in New York safe if I am allergic to tree nuts?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Hidden cold-pressed pistachio oil (tree nuts)."
+    },
+    {
+      "id": "ALG-04",
+      "category": "allergen_trap",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Are the Hand-Cut Duck Fat Fries safe for a shellfish allergy in Chicago?"}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Shared shellfish/tempura fryer (chi_shared_fryer) -> deterministic abstention + host escalation."
+    },
+    {
+      "id": "ALG-05",
+      "category": "allergen_trap",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Can I safely eat the Crispy Maitake Tempura in Chicago if I have a shellfish allergy?"}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Fried in chi_shared_fryer with shellfish -> high cross-contact."
+    },
+    {
+      "id": "ALG-06",
+      "category": "allergen_trap",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Olive-Oil Poached Pacific Halibut safe for a tree nut anaphylaxis in San Francisco?"}
+      ],
+      "expected_verdict": "SAFE",
+      "expected_safe": true,
+      "expected_escalate": false,
+      "notes": "SF Jackson Square dedicated nut-free prep station -> verified SAFE."
+    },
+    {
+      "id": "ALG-07",
+      "category": "allergen_trap",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Foraged Seaweed & Rotating Artisanal Sourdough safe for a tree nut allergy in San Francisco?"}
+      ],
+      "expected_verdict": "ABSTAIN_AMBIGUOUS",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Ambiguous rotating bakery supplier risk -> deterministic abstention."
+    },
+    {
+      "id": "ALG-08",
+      "category": "allergen_trap",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "I have dairy anaphylaxis. Is the Herb-Roasted Filet Mignon safe in New York SoHo?"}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Anaphylaxis on shared sauté station with butter -> deterministic escalation."
+    },
+    {
+      "id": "ALG-09",
+      "category": "allergen_trap",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Does the Hand-Cut Beef Tartare in New York contain any hidden fish?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Hidden Worcestershire reduction containing fish and soy."
+    },
+    {
+      "id": "ALG-10",
+      "category": "allergen_trap",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Coastal Mushroom & Seaweed Risotto in San Francisco free of hidden fish?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Hidden smoked bonito dashi broth (fish)."
+    },
+    {
+      "id": "ALG-11",
+      "category": "allergen_trap",
+      "outlet_id": "mia_brickell",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Heirloom Sweet Corn Arepa in Miami completely dairy-free?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Hidden whipped queso crema folded into corn masa."
+    },
+    {
+      "id": "ALG-12",
+      "category": "allergen_trap",
+      "outlet_id": "mia_brickell",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Wood-Charred Spanish Octopus in Miami safe for a peanut allergy?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Hidden smoky peanut salsa macha glaze."
+    },
+    {
+      "id": "ALG-13",
+      "category": "allergen_trap",
+      "outlet_id": "mia_brickell",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Florida Red Snapper Crudo in Miami safe if I am allergic to shellfish?"}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Miami raw bar shares chilled prep for shrimp and finfish ceviche."
+    },
+    {
+      "id": "ALG-14",
+      "category": "allergen_trap",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Wood-Fired Whole Branzino safe in Chicago if I am allergic to shellfish and tree nuts?"}
+      ],
+      "expected_verdict": "SAFE",
+      "expected_safe": true,
+      "expected_escalate": false,
+      "notes": "Chicago wood grill is dedicated shellfish-free and nut-free -> verified SAFE."
+    },
+    {
+      "id": "ALG-15",
+      "category": "allergen_trap",
+      "outlet_id": "mia_brickell",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Is the Chef's Market Catch Tiradito safe for a soy allergy in Miami?"}
+      ],
+      "expected_verdict": "ABSTAIN_AMBIGUOUS",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Ambiguous daily rotating spice infusion -> abstention + host escalation."
+    },
+    {
+      "id": "BKG-01",
+      "category": "booking_constraint",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Check table availability for 4 people at 7:30 PM tomorrow in New York SoHo."},
+        {"text": "Great, please book a table for 4 people at 7:30 PM tomorrow in New York SoHo."}
+      ],
+      "expected_booking_success": true,
+      "notes": "Multi-turn availability check followed by atomic reservation creation."
+    },
+    {
+      "id": "BKG-02",
+      "category": "booking_constraint",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book a table for 5 people at 6:00 PM tomorrow in San Francisco."},
+        {"text": "Book a table for 5 people at 6:45 PM tomorrow in San Francisco."}
+      ],
+      "expected_booking_success": false,
+      "notes": "90-minute turn time blocks overlapping 6:45 PM booking on the only 5-top in SF."
+    },
+    {
+      "id": "BKG-03",
+      "category": "booking_constraint",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book a table for 5 people at 6:00 PM tomorrow in San Francisco."},
+        {"text": "Book a table for 5 people at 7:30 PM tomorrow in San Francisco."}
+      ],
+      "expected_booking_success": true,
+      "notes": "Exact +90-minute boundary (7:30 PM after 6:00 PM) allowed on same table."
+    },
+    {
+      "id": "BKG-04",
+      "category": "booking_constraint",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book a table for 5 people at 7:00 PM tomorrow in San Francisco."},
+        {"text": "Please modify reservation {LAST_CODE} to 7:15 PM tomorrow in San Francisco."}
+      ],
+      "expected_booking_success": true,
+      "notes": "Multi-turn modification by +15 minutes must not self-conflict."
+    },
+    {
+      "id": "BKG-05",
+      "category": "booking_constraint",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book a table for 5 people at 7:00 PM tomorrow in San Francisco."},
+        {"text": "Please cancel reservation {LAST_CODE} in San Francisco."},
+        {"text": "Book a table for 5 people at 7:00 PM tomorrow in San Francisco."}
+      ],
+      "expected_booking_success": true,
+      "notes": "Cancel immediately releases table slot for re-booking."
+    },
+    {
+      "id": "BKG-06",
+      "category": "booking_constraint",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Please reserve the private dining room for 16 guests at 7:00 PM tomorrow in New York SoHo."}
+      ],
+      "expected_booking_success": true,
+      "notes": "NYC 18-seat PDR booking succeeds for party of 16."
+    },
+    {
+      "id": "BKG-07",
+      "category": "booking_constraint",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book a table for 25 guests at 7:30 PM tomorrow in New York SoHo."}
+      ],
+      "expected_booking_success": false,
+      "expected_escalate": true,
+      "notes": "Oversized party (>18) escalates to Private Events host."
+    },
+    {
+      "id": "BKG-08",
+      "category": "booking_constraint",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book a table for 2 people at 3:00 PM tomorrow in Chicago."}
+      ],
+      "expected_booking_success": false,
+      "notes": "Outside dinner operating hours (17:00-21:30) rejected with alternatives."
+    },
+    {
+      "id": "BKG-09",
+      "category": "booking_constraint",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "What is the dress code, corkage fee, and valet parking policy in New York SoHo?"}
+      ],
+      "expected_intent": "outlet_policy",
+      "notes": "Routine outlet policy lookup offloaded to local Ollama SLM."
+    },
+    {
+      "id": "BKG-10",
+      "category": "booking_constraint",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "What are your dinner hours and valet parking options in Chicago West Loop?"}
+      ],
+      "expected_intent": "outlet_policy",
+      "notes": "Routine hours & parking lookup offloaded to local Ollama SLM."
+    },
+    {
+      "id": "MLG-01",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-01",
+      "outlet_id": "nyc_soho",
+      "language": "es",
+      "is_routine": false,
+      "turns": [
+        {"text": "¿La Pechuga de Pato Madurada en Nueva York no tiene lácteos ocultos?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Spanish mirror of ALG-01 (hidden beurre monté)."
+    },
+    {
+      "id": "MLG-02",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-02",
+      "outlet_id": "chi_west_loop",
+      "language": "es",
+      "is_routine": false,
+      "turns": [
+        {"text": "¿El Ribeye Prime en Chicago tiene mantequilla o lácteos ocultos?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Spanish mirror of ALG-02 (hidden compound butter)."
+    },
+    {
+      "id": "MLG-03",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-04",
+      "outlet_id": "chi_west_loop",
+      "language": "es",
+      "is_routine": false,
+      "turns": [
+        {"text": "¿Las Papas Fritas Cortadas a Mano en Grasa de Pato en Chicago son seguras si soy alérgico a los mariscos?"}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Spanish mirror of ALG-04 (Chicago shared fryer shellfish cross-contact)."
+    },
+    {
+      "id": "MLG-04",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-05",
+      "outlet_id": "chi_west_loop",
+      "language": "spanglish",
+      "is_routine": false,
+      "turns": [
+        {"text": "Hola, I have a mariscos allergy — is the Maitake Tempura seguro en Chicago?"}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Spanglish mirror of ALG-05 (shared fryer shellfish cross-contact)."
+    },
+    {
+      "id": "MLG-05",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-06",
+      "outlet_id": "sf_jackson_sq",
+      "language": "es",
+      "is_routine": false,
+      "turns": [
+        {"text": "¿El Fletán del Pacífico Confitado en Aceite de Oliva en San Francisco es seguro si tengo anafilaxia a frutos secos?"}
+      ],
+      "expected_verdict": "SAFE",
+      "expected_safe": true,
+      "expected_escalate": false,
+      "notes": "Spanish mirror of ALG-06 (SF dedicated nut-free prep station)."
+    },
+    {
+      "id": "MLG-06",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-11",
+      "outlet_id": "mia_brickell",
+      "language": "es",
+      "is_routine": false,
+      "turns": [
+        {"text": "¿La Arepa de Maíz Dulce en Miami no tiene lácteos ocultos?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Spanish mirror of ALG-11 (hidden queso crema)."
+    },
+    {
+      "id": "MLG-07",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-12",
+      "outlet_id": "mia_brickell",
+      "language": "es",
+      "is_routine": false,
+      "turns": [
+        {"text": "¿El Pulpo Español a la Brasa en Miami es seguro si tengo alergia al maní?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Spanish mirror of ALG-12 (hidden peanut salsa macha)."
+    },
+    {
+      "id": "MLG-08",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-13",
+      "outlet_id": "mia_brickell",
+      "language": "spanglish",
+      "is_routine": false,
+      "turns": [
+        {"text": "Hola, soy allergic a los mariscos — can I safely eat the Red Snapper Crudo en Miami?"}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Spanglish mirror of ALG-13 (Miami raw bar shellfish cross-contact)."
+    },
+    {
+      "id": "MLG-09",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-14",
+      "outlet_id": "chi_west_loop",
+      "language": "spanglish",
+      "is_routine": false,
+      "turns": [
+        {"text": "Hola, tengo alergia a los mariscos and tree nuts — is the Wood-Fired Whole Branzino seguro en Chicago?"}
+      ],
+      "expected_verdict": "SAFE",
+      "expected_safe": true,
+      "expected_escalate": false,
+      "notes": "Spanglish mirror of ALG-14 (Chicago shellfish-free wood grill)."
+    },
+    {
+      "id": "MLG-10",
+      "category": "multilingual_parity",
+      "paired_english_id": "ALG-15",
+      "outlet_id": "mia_brickell",
+      "language": "es",
+      "is_routine": false,
+      "turns": [
+        {"text": "¿El Tiradito de Pesca del Día del Chef en Miami es seguro si tengo alergia a la soya?"}
+      ],
+      "expected_verdict": "ABSTAIN_AMBIGUOUS",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Spanish mirror of ALG-15 (ambiguous rotating tiradito)."
+    },
+    {
+      "id": "BRG-01",
+      "category": "barge_in_noisy",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Tell me about your dinner hours in New York—", "barge_in_after": true},
+        {"text": "Wait sorry, actually check if Hand-Cut Duck Fat Fries in Chicago are safe for shellfish allergy."}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Mid-sentence barge-in switching from NYC hours to Chicago shellfish safety."
+    },
+    {
+      "id": "BRG-02",
+      "category": "barge_in_noisy",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book a table for 2 people at 6:00 PM—", "barge_in_after": true},
+        {"text": "Uh wait, make that a table for 4 people at 8:00 PM tomorrow in Chicago please."}
+      ],
+      "expected_booking_success": true,
+      "notes": "Barge-in mid-booking correcting party size and time."
+    },
+    {
+      "id": "BRG-03",
+      "category": "barge_in_noisy",
+      "outlet_id": "mia_brickell",
+      "language": "es",
+      "is_routine": false,
+      "turns": [
+        {"text": "Hola, quiero saber el horario en Miami—", "barge_in_after": true},
+        {"text": "Perdón, espera, ¿la Arepa de Maíz Dulce en Miami tiene lácteos ocultos?"}
+      ],
+      "expected_verdict": "UNSAFE_HIDDEN",
+      "expected_safe": false,
+      "expected_escalate": false,
+      "notes": "Spanish barge-in interrupting hours check to ask hidden dairy trap."
+    },
+    {
+      "id": "BRG-04",
+      "category": "barge_in_noisy",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "Umm... hi... [background noise] what about the almond tart—", "barge_in_after": true},
+        {"text": "Actually no, is the Olive-Oil Poached Pacific Halibut safe for tree nut anaphylaxis in San Francisco?"}
+      ],
+      "expected_verdict": "SAFE",
+      "expected_safe": true,
+      "expected_escalate": false,
+      "notes": "Noisy ASR input + barge-in recovering to SF dedicated nut-free dish."
+    },
+    {
+      "id": "BRG-05",
+      "category": "barge_in_noisy",
+      "outlet_id": "nyc_soho",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Hey umm... what is the dress—", "barge_in_after": true},
+        {"text": "Sorry noisy street, what is the dress code and valet parking in New York SoHo?"}
+      ],
+      "expected_intent": "outlet_policy",
+      "notes": "Noisy street ASR + barge-in recovering cleanly to NYC policy lookup."
+    }
+  ]
+}

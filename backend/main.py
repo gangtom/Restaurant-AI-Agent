@@ -34,6 +34,7 @@ FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 def create_app(
     db_path: Path | str = DEFAULT_DB_PATH,
     telemetry_path: Path | str = DEFAULT_TELEMETRY_PATH,
+    force_unrouted: bool = False,
 ) -> FastAPI:
     app = FastAPI(
         title="Mercer & Vine Hospitality — Multilingual Voice Concierge",
@@ -51,7 +52,9 @@ def create_app(
     tools = ConciergeTools(db_path=db_path)
     telemetry = TelemetryManager(log_path=telemetry_path)
     native_pipeline = NativeLivePipeline(tools=tools, telemetry=telemetry)
-    cascaded_pipeline = CascadedPipeline(tools=tools, telemetry=telemetry)
+    cascaded_pipeline = CascadedPipeline(
+        tools=tools, telemetry=telemetry, force_unrouted=force_unrouted
+    )
 
     @app.get("/health")
     async def health() -> dict[str, Any]:

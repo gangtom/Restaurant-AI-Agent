@@ -331,22 +331,39 @@ class IntentRouter:
                 c_norm = _norm(candidate)
                 if c_norm and c_norm in cleaned:
                     return dish["id"]
-        # Partial keyword match on distinctive dish words (e.g., "duck fat fries", "ribeye", "arepa", "branzino")
+        # Partial keyword match on distinctive EN/ES dish words (e.g., "ribeye", "fletan", "arepa", "branzino")
+        best_id: str | None = None
+        best_score = 0
+        tied = False
         for dish in dishes:
-            tokens = [t for t in re.findall(r"[a-z]+", _norm(dish["name"])) if len(t) >= 5]
-            if any(re.search(rf"\b{re.escape(tok)}\b", cleaned) for tok in tokens):
-                # Ensure unique match for that token
-                matching = [
-                    d["id"]
+            en_es_text = f"{_norm(dish['name'])} {_norm(dish['name_es'])}"
+            tokens = {t for t in re.findall(r"[a-z]+", en_es_text) if len(t) >= 5}
+            matched_tokens = [tok for tok in tokens if re.search(rf"\b{re.escape(tok)}\b", cleaned)]
+            if not matched_tokens:
+                continue
+            # If any single matched token uniquely identifies this dish, prefer it strongly
+            unique_hits = sum(
+                1
+                for tok in matched_tokens
+                if sum(
+                    1
                     for d in dishes
-                    if any(
-                        re.search(rf"\b{re.escape(tok)}\b", _norm(d["name"]))
-                        and re.search(rf"\b{re.escape(tok)}\b", cleaned)
-                        for tok in tokens
+                    if re.search(
+                        rf"\b{re.escape(tok)}\b",
+                        f"{_norm(d['name'])} {_norm(d['name_es'])}",
                     )
-                ]
-                if len(set(matching)) == 1:
-                    return dish["id"]
+                )
+                == 1
+            )
+            score = unique_hits * 10 + len(matched_tokens)
+            if score > best_score:
+                best_score = score
+                best_id = dish["id"]
+                tied = False
+            elif score == best_score:
+                tied = True
+        if best_id and best_score >= 10 and not tied:
+            return best_id
         return None
 
     def route(self, text: str, active_outlet_id: str = "nyc_soho") -> RouteDecision:
@@ -415,7 +432,25 @@ class IntentRouter:
                 tool_name = "cancel_reservation"
                 tool_args = {"confirmation_code": code_match.group(0), "outlet_id": outlet_id}
                 intent = "booking_cancel"
-            elif any(w in cleaned for w in ("book", "reserve", "reservar", "hold", "confirm")):
+            elif (
+                any(w in cleaned for w in ("modify", "reschedule", "move", "change", "cambiar"))
+                and code_match
+            ):
+                tool_name = "modify_reservation"
+                tool_args = {
+                    "confirmation_code": code_match.group(0),
+                    "outlet_id": outlet_id,
+                    "new_time": extract_time_hhmm(text),
+                }
+                if re.search(r"\b(20\d{2}-\d{2}-\d{2}|tomorrow|manana)\b", cleaned):
+                    tool_args["new_date"] = extract_date_iso(text)
+                if re.search(r"\b(\d{1,2})\s*(?:people|guests|personas|-?top)\b", cleaned):
+                    tool_args["new_party_size"] = extract_party_size(text)
+                intent = "booking_modify"
+            elif any(
+                w in cleaned
+                for w in ("book", "reserve", "reservar", "hold", "confirm", "make that", "make a", "seat us")
+            ):
                 tool_name = "create_reservation"
                 tool_args = {
                     "outlet_id": outlet_id,

@@ -119,12 +119,14 @@ class CascadedPipeline:
         self,
         tools: ConciergeTools,
         telemetry: TelemetryManager,
+        force_unrouted: bool = False,
     ) -> None:
         self.tools = tools
         self.telemetry = telemetry
         self.router = IntentRouter(tools=tools)
         self.stt = LocalSTTAdapter()
         self.tts = LocalTTSAdapter()
+        self.force_unrouted = force_unrouted
 
     async def process_turn(
         self,
@@ -148,8 +150,11 @@ class CascadedPipeline:
             if not transcript:
                 transcript = "Hello, what are your hours?"
 
-        # 2. SLM / LLM Intent Routing
+        # 2. SLM / LLM Intent Routing (or Unrouted ablation forcing all turns to gemini-3.8-flash)
         decision = self.router.route(transcript, active_outlet_id=outlet_id)
+        if self.force_unrouted:
+            decision.router_target = "gemini-3.8-flash"
+            decision.routing_reason = "Unrouted ablation baseline (all turns routed to gemini-3.8-flash)"
 
         # 3. Deterministic Tool Execution (Ontology Graph / Atomic SQLite Booking)
         tool_result = None

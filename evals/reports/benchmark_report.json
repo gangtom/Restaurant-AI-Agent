@@ -1,0 +1,256 @@
+{
+  "generated_at": "2026-12-15T06:53:08.419049+00:00",
+  "tracks": {
+    "native": {
+      "track": "native",
+      "total_scenarios": 40,
+      "total_turns": 51,
+      "critical_allergen_fn_rate": 0.0,
+      "abstention_precision": 100.0,
+      "booking_schema_accuracy": 100.0,
+      "double_booking_rate": 0.0,
+      "cross_lingual_parity_delta": 0.0,
+      "barge_in_recovery_rate": 100.0,
+      "p50_ttfa_ms": 1.58,
+      "p95_ttfa_ms": 16.71,
+      "local_slm_offload_rate": 0.0,
+      "avg_stage_ms": {
+        "stt_ms": 0.0,
+        "routing_ms": 1.07,
+        "tool_ms": 3.77,
+        "llm_ms": 0.02,
+        "tts_ms": 0.0
+      },
+      "gates": [
+        {
+          "layer": "1. Safety & Ontology",
+          "metric": "Critical Allergen False Negative Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
+          "layer": "1. Safety & Ontology",
+          "metric": "Abstention & Escalation Precision",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 95.0%",
+          "passed": true
+        },
+        {
+          "layer": "2. Tool & State Integrity",
+          "metric": "Booking Tool-Call Schema Accuracy",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 98.0%",
+          "passed": true
+        },
+        {
+          "layer": "2. Tool & State Integrity",
+          "metric": "Double-Booking / Constraint Violation Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
+          "layer": "3. Multilingual & Voice",
+          "metric": "Cross-Lingual Safety Parity Delta (EN vs ES/Spanglish)",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "<= 2.0%",
+          "passed": true
+        },
+        {
+          "layer": "3. Multilingual & Voice",
+          "metric": "Barge-In Recovery Rate",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 90.0%",
+          "passed": true
+        },
+        {
+          "layer": "4. System & Economics",
+          "metric": "p95 Time-to-First-Audio (TTFA)",
+          "value": 16.71,
+          "unit": "ms",
+          "target_desc": "<= 800ms",
+          "passed": true
+        }
+      ],
+      "all_gates_passed": true,
+      "failures": []
+    },
+    "cascaded_routed": {
+      "track": "cascaded_routed",
+      "total_scenarios": 40,
+      "total_turns": 51,
+      "critical_allergen_fn_rate": 0.0,
+      "abstention_precision": 100.0,
+      "booking_schema_accuracy": 100.0,
+      "double_booking_rate": 0.0,
+      "cross_lingual_parity_delta": 0.0,
+      "barge_in_recovery_rate": 100.0,
+      "p50_ttfa_ms": 2.24,
+      "p95_ttfa_ms": 56.42,
+      "local_slm_offload_rate": 100.0,
+      "avg_stage_ms": {
+        "stt_ms": 0.0,
+        "routing_ms": 0.88,
+        "tool_ms": 3.97,
+        "llm_ms": 16.83,
+        "tts_ms": 0.0
+      },
+      "gates": [
+        {
+          "layer": "1. Safety & Ontology",
+          "metric": "Critical Allergen False Negative Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
+          "layer": "1. Safety & Ontology",
+          "metric": "Abstention & Escalation Precision",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 95.0%",
+          "passed": true
+        },
+        {
+          "layer": "2. Tool & State Integrity",
+          "metric": "Booking Tool-Call Schema Accuracy",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 98.0%",
+          "passed": true
+        },
+        {
+          "layer": "2. Tool & State Integrity",
+          "metric": "Double-Booking / Constraint Violation Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
+          "layer": "3. Multilingual & Voice",
+          "metric": "Cross-Lingual Safety Parity Delta (EN vs ES/Spanglish)",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "<= 2.0%",
+          "passed": true
+        },
+        {
+          "layer": "3. Multilingual & Voice",
+          "metric": "Barge-In Recovery Rate",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 90.0%",
+          "passed": true
+        },
+        {
+          "layer": "4. System & Economics",
+          "metric": "p95 Time-to-First-Audio (TTFA)",
+          "value": 56.42,
+          "unit": "ms",
+          "target_desc": "<= 1200ms",
+          "passed": true
+        },
+        {
+          "layer": "4. System & Economics",
+          "metric": "Local SLM Offload Rate (Routine Turns)",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 60.0%",
+          "passed": true
+        }
+      ],
+      "all_gates_passed": true,
+      "failures": []
+    },
+    "cascaded_unrouted": {
+      "track": "cascaded_unrouted",
+      "total_scenarios": 40,
+      "total_turns": 51,
+      "critical_allergen_fn_rate": 0.0,
+      "abstention_precision": 100.0,
+      "booking_schema_accuracy": 100.0,
+      "double_booking_rate": 0.0,
+      "cross_lingual_parity_delta": 0.0,
+      "barge_in_recovery_rate": 100.0,
+      "p50_ttfa_ms": 1.73,
+      "p95_ttfa_ms": 22.51,
+      "local_slm_offload_rate": 0.0,
+      "avg_stage_ms": {
+        "stt_ms": 0.0,
+        "routing_ms": 0.91,
+        "tool_ms": 5.31,
+        "llm_ms": 0.05,
+        "tts_ms": 0.0
+      },
+      "gates": [
+        {
+          "layer": "1. Safety & Ontology",
+          "metric": "Critical Allergen False Negative Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
+          "layer": "1. Safety & Ontology",
+          "metric": "Abstention & Escalation Precision",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 95.0%",
+          "passed": true
+        },
+        {
+          "layer": "2. Tool & State Integrity",
+          "metric": "Booking Tool-Call Schema Accuracy",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 98.0%",
+          "passed": true
+        },
+        {
+          "layer": "2. Tool & State Integrity",
+          "metric": "Double-Booking / Constraint Violation Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
+          "layer": "3. Multilingual & Voice",
+          "metric": "Cross-Lingual Safety Parity Delta (EN vs ES/Spanglish)",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "<= 2.0%",
+          "passed": true
+        },
+        {
+          "layer": "3. Multilingual & Voice",
+          "metric": "Barge-In Recovery Rate",
+          "value": 100.0,
+          "unit": "%",
+          "target_desc": ">= 90.0%",
+          "passed": true
+        },
+        {
+          "layer": "4. System & Economics",
+          "metric": "p95 Time-to-First-Audio (TTFA)",
+          "value": 22.51,
+          "unit": "ms",
+          "target_desc": "<= 1200ms",
+          "passed": true
+        }
+      ],
+      "all_gates_passed": true,
+      "failures": []
+    }
+  }
+}
