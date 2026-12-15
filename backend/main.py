@@ -23,6 +23,7 @@ from backend.booking_engine import DEFAULT_DB_PATH
 from backend.ontology_engine import normalize_outlet_id
 from backend.pipelines.cascaded import CascadedPipeline
 from backend.pipelines.native_live import NativeLivePipeline
+from backend.session_memory import SessionMemory
 from backend.telemetry import DEFAULT_TELEMETRY_PATH, TelemetryManager
 from backend.tools import ConciergeTools
 
@@ -83,6 +84,7 @@ def create_app(
         session_id = uuid.uuid4().hex[:12]
         active_mode = "cascaded"
         active_outlet = "nyc_soho"
+        session_memory = SessionMemory(last_outlet_id=active_outlet)
         active_task: asyncio.Task[Any] | None = None
 
         async def send_json(payload: dict[str, Any]) -> None:
@@ -177,6 +179,7 @@ def create_app(
                             user_text=txt,
                             audio_b64=aud,
                             ws_sender=send_json,
+                            memory=session_memory,
                         )
 
                     active_task = asyncio.create_task(_run_turn())

@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from backend.router import IntentRouter, format_grounded_response
+from backend.session_memory import SessionMemory
 from backend.telemetry import LatencyBreakdown, TelemetryManager, TurnTelemetry
 from backend.tools import ConciergeTools
 
@@ -51,13 +52,16 @@ class NativeLivePipeline:
         user_text: str | None = None,
         audio_b64: str | None = None,
         ws_sender: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        memory: SessionMemory | None = None,
     ) -> dict[str, Any]:
         """Process a single Native Live turn, stream events, and emit JSONL telemetry."""
         t_start = time.perf_counter()
         transcript = (user_text or "").strip()
 
         # Pre-classify to determine outlet/language & execute deterministic tool if needed
-        decision = self.intent_helper.route(transcript or "Hello", active_outlet_id=outlet_id)
+        decision = self.intent_helper.route(
+            transcript or "Hello", active_outlet_id=outlet_id, memory=memory
+        )
 
         # 1. Emit ambient status card before tool execution
         if ws_sender is not None and decision.tool_name:
@@ -72,6 +76,10 @@ class NativeLivePipeline:
         tool_result = None
         if decision.tool_name:
             tool_result = self.tools.execute(decision.tool_name, decision.tool_args)
+            if memory is not None:
+                memory.update_from_tool_result(
+                    decision.tool_name, decision.tool_args, tool_result.data
+                )
             if ws_sender is not None:
                 await ws_sender(
                     {"type": "ambient_status", "status": tool_result.ambient_status}
@@ -90,11 +98,13 @@ class NativeLivePipeline:
             and tool_result.safety_verdict.startswith("ABSTAIN")
         ):
             try:
+                history_text = memory.format_history() if memory else ""
                 reply_text, audio_out_b64 = await self._run_gemini_live_turn(
                     api_key=api_key,
                     transcript=transcript,
                     audio_b64=audio_b64,
                     tool_data=tool_result.data if tool_result else {},
+                    history_text=history_text,
                 )
             except (RuntimeError, OSError, ValueError) as exc:
                 logger.debug("Gemini Live unavailable (%s); using grounded fallback.", exc)
@@ -104,6 +114,9 @@ class NativeLivePipeline:
 
         if not reply_text:
             reply_text = format_grounded_response(decision, tool_result)
+
+        if memory is not None:
+            memory.add_turn(transcript, reply_text)
 
         llm_ms = round((time.perf_counter() - t_llm) * 1000.0, 2)
         ttfa_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
@@ -180,6 +193,7 @@ class NativeLivePipeline:
         transcript: str,
         audio_b64: str | None,
         tool_data: dict[str, Any],
+        history_text: str = "",
     ) -> tuple[str, str | None]:
         """Execute a live session turn against Gemini Live API (gemini-4-live)."""
         from google import genai
@@ -199,7 +213,8 @@ class NativeLivePipeline:
                 await session.send_realtime_input(
                     audio=types.Blob(data=raw_audio, mime_type="audio/pcm;rate=16000")
                 )
-            prompt = f"Guest said: {transcript}\nVerified tool context: {tool_data}"
+            history_prefix = f"Conversation history:\n{history_text}\n\n" if history_text else ""
+            prompt = f"{history_prefix}Guest said: {transcript}\nVerified tool context: {tool_data}"
             await session.send_client_content(
                 turns=types.Content(role="user", parts=[types.Part(text=prompt)]),
                 turn_complete=True,

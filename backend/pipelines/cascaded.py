@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.router import IntentRouter, synthesize_with_routed_model
+from backend.session_memory import SessionMemory
 from backend.telemetry import LatencyBreakdown, TelemetryManager, TurnTelemetry
 from backend.tools import ConciergeTools
 
@@ -135,6 +136,7 @@ class CascadedPipeline:
         user_text: str | None = None,
         audio_b64: str | None = None,
         ws_sender: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        memory: SessionMemory | None = None,
     ) -> dict[str, Any]:
         t_start = time.perf_counter()
 
@@ -151,7 +153,7 @@ class CascadedPipeline:
                 transcript = "Hello, what are your hours?"
 
         # 2. SLM / LLM Intent Routing (or Unrouted ablation forcing all turns to gemini-3.8-flash)
-        decision = self.router.route(transcript, active_outlet_id=outlet_id)
+        decision = self.router.route(transcript, active_outlet_id=outlet_id, memory=memory)
         if self.force_unrouted:
             decision.router_target = "gemini-3.8-flash"
             decision.routing_reason = "Unrouted ablation baseline (all turns routed to gemini-3.8-flash)"
@@ -160,6 +162,10 @@ class CascadedPipeline:
         tool_result = None
         if decision.tool_name:
             tool_result = self.tools.execute(decision.tool_name, decision.tool_args)
+            if memory is not None:
+                memory.update_from_tool_result(
+                    decision.tool_name, decision.tool_args, tool_result.data
+                )
             if ws_sender is not None:
                 await ws_sender(
                     {"type": "ambient_status", "status": tool_result.ambient_status}
@@ -170,7 +176,10 @@ class CascadedPipeline:
             user_text=transcript,
             decision=decision,
             tool_result=tool_result,
+            memory=memory,
         )
+        if memory is not None:
+            memory.add_turn(transcript, reply_text)
 
         # 5. Local Neural TTS Stage (Kokoro / Piper or browser speech fallback)
         audio_out_b64, tts_ms = self.tts.synthesize(reply_text, language=decision.language)

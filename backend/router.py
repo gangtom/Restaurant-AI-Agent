@@ -23,6 +23,7 @@ from typing import Any, Literal
 import httpx
 
 from backend.ontology_engine import ALLERGEN_SYNONYMS, normalize_outlet_id
+from backend.session_memory import SessionMemory
 from backend.tools import ConciergeTools, ToolExecutionResult
 
 logger = logging.getLogger(__name__)
@@ -366,7 +367,12 @@ class IntentRouter:
             return best_id
         return None
 
-    def route(self, text: str, active_outlet_id: str = "nyc_soho") -> RouteDecision:
+    def route(
+        self,
+        text: str,
+        active_outlet_id: str = "nyc_soho",
+        memory: SessionMemory | None = None,
+    ) -> RouteDecision:
         t0 = time.perf_counter()
         language = detect_language(text)
         outlet_id = extract_outlet_from_text(text, active_outlet_id)
@@ -377,14 +383,56 @@ class IntentRouter:
         )
         lang_code = "es" if language in ("es", "spanglish") else "en"
 
-        is_allergen_query = bool(allergens) or any(k in cleaned for k in ALLERGEN_INTENT_KEYWORDS)
-        is_booking_query = any(k in cleaned for k in BOOKING_KEYWORDS)
+        mentioned_dish = self._find_mentioned_dish(outlet_id, text)
+        category = extract_category(text)
+
+        # Carry over active allergens from SessionMemory on follow-up dish/category questions
+        carried_allergens = False
+        if not allergens and memory and memory.active_allergens and (mentioned_dish or category):
+            allergens = list(memory.active_allergens)
+            carried_allergens = True
+            if severity == "standard" and memory.severity == "anaphylaxis":
+                severity = "anaphylaxis"
+        elif allergens and memory is not None:
+            additive = any(w in cleaned for w in ("also", "tambien", "plus"))
+            memory.update_allergens(allergens, severity=severity, additive=additive)
+            if additive:
+                allergens = list(memory.active_allergens)
+            if memory.severity == "anaphylaxis":
+                severity = "anaphylaxis"
+
+        is_allergen_query = (
+            bool(allergens)
+            or carried_allergens
+            or any(k in cleaned for k in ALLERGEN_INTENT_KEYWORDS)
+        )
+
+        # Detect booking follow-ups that reference remembered pending_booking or confirmation code
+        has_booking_context = bool(
+            memory and (memory.pending_booking or memory.last_confirmation_code)
+        )
+        is_booking_followup = has_booking_context and any(
+            phrase in cleaned
+            for phrase in (
+                "book it",
+                "yes book",
+                "go ahead",
+                "move it",
+                "change it",
+                "reschedule it",
+                "cancel it",
+                "cancel that",
+                "make it",
+                "reservala",
+                "cancelala",
+                "cambiala",
+            )
+        )
+        is_booking_query = any(k in cleaned for k in BOOKING_KEYWORDS) or is_booking_followup
         is_policy_query = any(k in cleaned for k in POLICY_KEYWORDS)
 
         # 1. Allergen / Culinary Safety Query -> ALWAYS call ontology_engine tool
         if is_allergen_query:
-            mentioned_dish = self._find_mentioned_dish(outlet_id, text)
-            category = extract_category(text)
             if mentioned_dish:
                 tool_name = "check_dish_safety"
                 tool_args: dict[str, Any] = {
@@ -428,38 +476,89 @@ class IntentRouter:
         # 2. Booking / Reservation Query
         if is_booking_query:
             code_match = re.search(r"\bMV-[A-Z]{2,3}-[A-Z0-9]{4,8}\b", text.upper())
-            if ("cancel" in cleaned or "cancelar" in cleaned) and code_match:
+            resolved_code = code_match.group(0) if code_match else (
+                memory.last_confirmation_code if memory else None
+            )
+            pending = memory.pending_booking if memory else {}
+
+            has_explicit_date = bool(
+                re.search(r"\b(20\d{2}-\d{2}-\d{2}|tomorrow|manana|today|hoy)\b", cleaned)
+            )
+            has_explicit_time = bool(
+                re.search(r"\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)|[12]?\d:[0-5]\d)\b", text, re.IGNORECASE)
+            )
+            has_explicit_party = bool(
+                re.search(
+                    r"\b(\d{1,2}\s*-?\s*top|(?:for|para|party of|mesa para)\s+\d{1,2}|\d{1,2}\s+(?:people|guests|personas|diners))\b",
+                    text,
+                    re.IGNORECASE,
+                )
+            )
+
+            req_date = (
+                extract_date_iso(text)
+                if has_explicit_date
+                else str(pending.get("reservation_date") or extract_date_iso(text))
+            )
+            req_time = (
+                extract_time_hhmm(text)
+                if has_explicit_time
+                else str(pending.get("start_time") or extract_time_hhmm(text))
+            )
+            req_party = (
+                extract_party_size(text)
+                if has_explicit_party
+                else int(pending.get("party_size") or extract_party_size(text))
+            )
+            req_pdr = (
+                "pdr" in cleaned
+                or "private" in cleaned
+                or bool(pending.get("prefer_pdr", False))
+            )
+
+            if ("cancel" in cleaned or "cancelar" in cleaned) and resolved_code:
                 tool_name = "cancel_reservation"
-                tool_args = {"confirmation_code": code_match.group(0), "outlet_id": outlet_id}
+                tool_args = {"confirmation_code": resolved_code, "outlet_id": outlet_id}
                 intent = "booking_cancel"
             elif (
                 any(w in cleaned for w in ("modify", "reschedule", "move", "change", "cambiar"))
-                and code_match
+                and resolved_code
             ):
                 tool_name = "modify_reservation"
                 tool_args = {
-                    "confirmation_code": code_match.group(0),
+                    "confirmation_code": resolved_code,
                     "outlet_id": outlet_id,
-                    "new_time": extract_time_hhmm(text),
+                    "new_time": req_time,
                 }
-                if re.search(r"\b(20\d{2}-\d{2}-\d{2}|tomorrow|manana)\b", cleaned):
-                    tool_args["new_date"] = extract_date_iso(text)
-                if re.search(r"\b(\d{1,2})\s*(?:people|guests|personas|-?top)\b", cleaned):
-                    tool_args["new_party_size"] = extract_party_size(text)
+                if has_explicit_date:
+                    tool_args["new_date"] = req_date
+                if has_explicit_party:
+                    tool_args["new_party_size"] = req_party
                 intent = "booking_modify"
             elif any(
                 w in cleaned
-                for w in ("book", "reserve", "reservar", "hold", "confirm", "make that", "make a", "seat us")
+                for w in (
+                    "book",
+                    "reserve",
+                    "reservar",
+                    "hold",
+                    "confirm",
+                    "make that",
+                    "make a",
+                    "make it",
+                    "seat us",
+                    "go ahead",
+                )
             ):
                 tool_name = "create_reservation"
                 tool_args = {
                     "outlet_id": outlet_id,
                     "guest_name": "Valued Guest",
                     "guest_contact": "guest@mercerandvine.com",
-                    "reservation_date": extract_date_iso(text),
-                    "start_time": extract_time_hhmm(text),
-                    "party_size": extract_party_size(text),
-                    "prefer_pdr": "pdr" in cleaned or "private" in cleaned,
+                    "reservation_date": req_date,
+                    "start_time": req_time,
+                    "party_size": req_party,
+                    "prefer_pdr": req_pdr,
                     "language": lang_code,
                 }
                 intent = "booking_create"
@@ -467,10 +566,10 @@ class IntentRouter:
                 tool_name = "check_availability"
                 tool_args = {
                     "outlet_id": outlet_id,
-                    "reservation_date": extract_date_iso(text),
-                    "start_time": extract_time_hhmm(text),
-                    "party_size": extract_party_size(text),
-                    "prefer_pdr": "pdr" in cleaned or "private" in cleaned,
+                    "reservation_date": req_date,
+                    "start_time": req_time,
+                    "party_size": req_party,
+                    "prefer_pdr": req_pdr,
                 }
                 intent = "booking_check"
 
@@ -653,6 +752,7 @@ async def synthesize_with_routed_model(
     user_text: str,
     decision: RouteDecision,
     tool_result: ToolExecutionResult | None,
+    memory: SessionMemory | None = None,
 ) -> tuple[str, float, bool]:
     """Generate a natural hospitality reply using the routed SLM/LLM, with grounded fallback.
 
@@ -670,11 +770,19 @@ async def synthesize_with_routed_model(
     system_prompt = (
         "You are the Mercer & Vine Hospitality Voice Concierge. Respond warmly, concisely "
         "(2-3 sentences max), matching the guest's language (English, Spanish, or Spanglish). "
+        "Maintain continuity with CONVERSATION_HISTORY. "
         "ONLY state facts present in the verified TOOL_RESULT JSON. Never invent dishes, prices, "
         "allergen safety claims, or confirmation codes."
     )
+    history_block = memory.format_history() if memory else ""
+    history_section = f"\n\nCONVERSATION_HISTORY:\n{history_block}" if history_block else ""
     tool_json = json.dumps(tool_result.data if tool_result else {}, ensure_ascii=False)
-    prompt = f"{system_prompt}\n\nGUEST ({decision.language}): {user_text}\nTOOL_RESULT: {tool_json}\nCONCIERGE:"
+    prompt = (
+        f"{system_prompt}{history_section}\n\n"
+        f"GUEST ({decision.language}): {user_text}\n"
+        f"TOOL_RESULT: {tool_json}\n"
+        f"CONCIERGE:"
+    )
 
     # Route 1: Local Ollama SLM
     if decision.router_target == "ollama_slm":
