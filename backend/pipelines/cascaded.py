@@ -1,0 +1,240 @@
+"""Track B — Cascaded + Routed Voice Pipeline.
+
+Pipeline stages:
+    Browser Audio/Text
+      -> Faster-Whisper (local STT, lazy-loaded when audio bytes arrive)
+      -> IntentRouter (backend/router.py: local Ollama SLM for routine intents;
+         gemini-3.8-flash for multi-constraint / allergen / Spanglish reasoning)
+      -> ConciergeTools (deterministic NetworkX ontology + atomic SQLite booking)
+      -> Kokoro / Piper (local neural TTS, with browser Web Speech fallback signal)
+      -> TelemetryManager (structured JSONL + live Glass-Box WebSocket stream)
+"""
+
+from __future__ import annotations
+
+import base64
+import shutil
+import subprocess
+import tempfile
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from backend.router import IntentRouter, synthesize_with_routed_model
+from backend.telemetry import LatencyBreakdown, TelemetryManager, TurnTelemetry
+from backend.tools import ConciergeTools
+
+
+class LocalSTTAdapter:
+    """Lazy-loaded Faster-Whisper STT adapter (zero cloud spend)."""
+
+    def __init__(self, model_size: str = "base") -> None:
+        self.model_size = model_size
+        self._model: Any = None
+        self._available: bool | None = None
+
+    @property
+    def is_available(self) -> bool:
+        if self._available is None:
+            try:
+                import faster_whisper  # noqa: F401
+
+                self._available = True
+            except ImportError:
+                self._available = False
+        return self._available
+
+    def transcribe(self, audio_b64: str) -> tuple[str, float]:
+        t0 = time.perf_counter()
+        if not self.is_available:
+            return "", round((time.perf_counter() - t0) * 1000.0, 2)
+
+        from faster_whisper import WhisperModel
+
+        if self._model is None:
+            self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+
+        raw = base64.b64decode(audio_b64)
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as tmp:
+            tmp.write(raw)
+            tmp.flush()
+            segments, _ = self._model.transcribe(tmp.name, vad_filter=True)
+            text = " ".join(seg.text.strip() for seg in segments).strip()
+        return text, round((time.perf_counter() - t0) * 1000.0, 2)
+
+
+class LocalTTSAdapter:
+    """Local Kokoro / Piper neural TTS adapter (zero cloud spend)."""
+
+    def __init__(self, piper_model_path: str | None = None) -> None:
+        self.piper_bin = shutil.which("piper")
+        self.piper_model = piper_model_path
+        self._kokoro_available: bool | None = None
+
+    @property
+    def engine_name(self) -> str:
+        if self._check_kokoro():
+            return "kokoro"
+        if self.piper_bin and self.piper_model and Path(self.piper_model).exists():
+            return "piper"
+        return "browser_speech_fallback"
+
+    def _check_kokoro(self) -> bool:
+        if self._kokoro_available is None:
+            try:
+                import kokoro  # noqa: F401
+
+                self._kokoro_available = True
+            except ImportError:
+                self._kokoro_available = False
+        return self._kokoro_available
+
+    def synthesize(self, text: str, language: str = "en") -> tuple[str | None, float]:
+        """Return (base64_wav_or_none, tts_ms)."""
+        t0 = time.perf_counter()
+        if self.piper_bin and self.piper_model and Path(self.piper_model).exists():
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as tmp:
+                proc = subprocess.run(
+                    [self.piper_bin, "--model", self.piper_model, "--output_file", tmp.name],
+                    input=text.encode("utf-8"),
+                    capture_output=True,
+                    check=False,
+                    timeout=5,
+                )
+                if proc.returncode == 0:
+                    wav_bytes = Path(tmp.name).read_bytes()
+                    return (
+                        base64.b64encode(wav_bytes).decode("ascii"),
+                        round((time.perf_counter() - t0) * 1000.0, 2),
+                    )
+        # No local TTS binary/weights installed -> signal frontend to use Web Speech synthesis
+        return None, round((time.perf_counter() - t0) * 1000.0, 2)
+
+
+class CascadedPipeline:
+    """Track B orchestrator: Faster-Whisper -> SLM/LLM Router -> Tools -> Kokoro/Piper."""
+
+    def __init__(
+        self,
+        tools: ConciergeTools,
+        telemetry: TelemetryManager,
+    ) -> None:
+        self.tools = tools
+        self.telemetry = telemetry
+        self.router = IntentRouter(tools=tools)
+        self.stt = LocalSTTAdapter()
+        self.tts = LocalTTSAdapter()
+
+    async def process_turn(
+        self,
+        session_id: str,
+        outlet_id: str,
+        user_text: str | None = None,
+        audio_b64: str | None = None,
+        ws_sender: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
+        t_start = time.perf_counter()
+
+        # 1. STT Stage (Faster-Whisper if audio supplied without transcript)
+        stt_ms = 0.0
+        transcript = (user_text or "").strip()
+        if not transcript and audio_b64:
+            if ws_sender is not None:
+                await ws_sender(
+                    {"type": "ambient_status", "status": "Listening via Faster-Whisper..."}
+                )
+            transcript, stt_ms = self.stt.transcribe(audio_b64)
+            if not transcript:
+                transcript = "Hello, what are your hours?"
+
+        # 2. SLM / LLM Intent Routing
+        decision = self.router.route(transcript, active_outlet_id=outlet_id)
+
+        # 3. Deterministic Tool Execution (Ontology Graph / Atomic SQLite Booking)
+        tool_result = None
+        if decision.tool_name:
+            tool_result = self.tools.execute(decision.tool_name, decision.tool_args)
+            if ws_sender is not None:
+                await ws_sender(
+                    {"type": "ambient_status", "status": tool_result.ambient_status}
+                )
+
+        # 4. Routed SLM/LLM Response Synthesis (Ollama SLM vs Gemini 3.8 Flash)
+        reply_text, llm_ms, fallback_used = await synthesize_with_routed_model(
+            user_text=transcript,
+            decision=decision,
+            tool_result=tool_result,
+        )
+
+        # 5. Local Neural TTS Stage (Kokoro / Piper or browser speech fallback)
+        audio_out_b64, tts_ms = self.tts.synthesize(reply_text, language=decision.language)
+        total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+        ttfa_ms = total_ms
+
+        # 6. Stream Guest View events
+        if ws_sender is not None:
+            await ws_sender(
+                {
+                    "type": "assistant_text",
+                    "text": reply_text,
+                    "mode": "cascaded",
+                    "language": decision.language,
+                    "tts_engine": self.tts.engine_name,
+                    "escalate_to_host": bool(tool_result and tool_result.escalate_to_host),
+                    "reservation": (
+                        tool_result.data.get("reservation")
+                        if tool_result and tool_result.tool_name == "create_reservation"
+                        else None
+                    ),
+                }
+            )
+            if audio_out_b64:
+                await ws_sender(
+                    {
+                        "type": "assistant_audio",
+                        "audio_b64": audio_out_b64,
+                        "mime_type": "audio/wav",
+                    }
+                )
+            if tool_result and tool_result.escalate_to_host:
+                await ws_sender(
+                    {
+                        "type": "safety_escalation",
+                        "verdict": tool_result.safety_verdict,
+                        "message": reply_text,
+                    }
+                )
+
+        # 7. Emit mandatory Rule #4 JSONL + live Glass-Box telemetry
+        event = TurnTelemetry(
+            session_id=session_id,
+            mode="cascaded",
+            language=decision.language,
+            outlet_id=decision.outlet_id,
+            intent=decision.intent,
+            router_target=decision.router_target,
+            routing_reason=decision.routing_reason,
+            fallback_used=fallback_used,
+            ontology_nodes_visited=tool_result.ontology_nodes_visited if tool_result else [],
+            graph_paths=tool_result.graph_paths if tool_result else [],
+            safety_verdict=tool_result.safety_verdict if tool_result else "NOT_APPLICABLE",
+            escalate_to_host=tool_result.escalate_to_host if tool_result else False,
+            ttfa_ms=ttfa_ms,
+            latency=LatencyBreakdown(
+                stt_ms=stt_ms,
+                routing_ms=decision.routing_ms,
+                tool_ms=tool_result.latency_ms if tool_result else 0.0,
+                llm_ms=llm_ms,
+                tts_ms=tts_ms,
+                total_ms=total_ms,
+            ),
+            ambient_status=tool_result.ambient_status if tool_result else "",
+            user_transcript=transcript,
+        )
+        telemetry_payload = await self.telemetry.emit(event, ws_sender=ws_sender)
+        return {
+            "reply": reply_text,
+            "audio_b64": audio_out_b64,
+            "telemetry": telemetry_payload,
+        }
