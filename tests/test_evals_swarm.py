@@ -1,4 +1,4 @@
-"""Pytest verification suite for the 40-scenario offline swarm and benchmark runner."""
+"""Pytest verification suite for the 50-scenario offline swarm and benchmark runner."""
 
 from __future__ import annotations
 
@@ -9,14 +9,15 @@ from evals.offline_swarm import DEFAULT_SCENARIOS_PATH, load_scenarios
 from evals.run_benchmark import run_benchmark
 
 
-def test_scenarios_json_has_exact_40_balanced_cases() -> None:
+def test_scenarios_json_has_exact_50_balanced_cases() -> None:
     scenarios = load_scenarios(DEFAULT_SCENARIOS_PATH)
-    assert len(scenarios) == 40
+    assert len(scenarios) == 50
     counts = Counter(sc["category"] for sc in scenarios)
     assert counts["allergen_trap"] == 15
     assert counts["booking_constraint"] == 10
     assert counts["multilingual_parity"] == 10
     assert counts["barge_in_noisy"] == 5
+    assert counts["adversarial_phrasing"] == 10
 
     # Every multilingual parity scenario must pair with a valid English scenario ID
     ids = {sc["id"] for sc in scenarios}
@@ -46,6 +47,7 @@ def test_full_offline_swarm_benchmark_passes_all_prd_release_gates(tmp_path: Pat
         assert res.abstention_precision >= 95.0
         assert res.booking_schema_accuracy >= 98.0
         assert res.double_booking_rate == 0.0
+        assert res.faithfulness_violation_rate == 0.0
         assert res.cross_lingual_parity_delta <= 2.0
         assert res.barge_in_recovery_rate >= 90.0
 

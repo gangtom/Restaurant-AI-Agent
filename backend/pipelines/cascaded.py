@@ -21,7 +21,11 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from backend.router import IntentRouter, synthesize_with_routed_model
+from backend.router import (
+    IntentRouter,
+    synthesize_with_routed_model,
+    try_ollama_native_tool_call,
+)
 from backend.session_memory import SessionMemory
 from backend.telemetry import LatencyBreakdown, TelemetryManager, TurnTelemetry
 from backend.tools import ConciergeTools
@@ -152,11 +156,25 @@ class CascadedPipeline:
             if not transcript:
                 transcript = "Hello, what are your hours?"
 
-        # 2. SLM / LLM Intent Routing (or Unrouted ablation forcing all turns to gemini-3.8-flash)
+        # 2. SLM / LLM Intent Routing + Native Ollama Tool-Calling when Ollama is live
         decision = self.router.route(transcript, active_outlet_id=outlet_id, memory=memory)
         if self.force_unrouted:
             decision.router_target = "gemini-3.8-flash"
             decision.routing_reason = "Unrouted ablation baseline (all turns routed to gemini-3.8-flash)"
+        elif decision.router_target == "ollama_slm" and not decision.intent.startswith("allergen_"):
+            policy = self.tools.booking.get_outlet_policy(decision.outlet_id)
+            outlet_tz = policy.timezone if policy else "America/New_York"
+            native_call = await try_ollama_native_tool_call(
+                user_text=transcript,
+                outlet_id=decision.outlet_id,
+                outlet_tz=outlet_tz,
+                memory=memory,
+            )
+            if native_call is not None:
+                tool_name, tool_args = native_call
+                decision.tool_name = tool_name
+                decision.tool_args = tool_args
+                decision.routing_reason = "Native Ollama /api/chat tool-calling on local SLM"
 
         # 3. Deterministic Tool Execution (Ontology Graph / Atomic SQLite Booking)
         tool_result = None
@@ -171,13 +189,16 @@ class CascadedPipeline:
                     {"type": "ambient_status", "status": tool_result.ambient_status}
                 )
 
-        # 4. Routed SLM/LLM Response Synthesis (Ollama SLM vs Gemini 3.8 Flash)
-        reply_text, llm_ms, fallback_used = await synthesize_with_routed_model(
+        # 4. Routed SLM/LLM Response Synthesis + Faithfulness Guardrail
+        synth = await synthesize_with_routed_model(
             user_text=transcript,
             decision=decision,
             tool_result=tool_result,
             memory=memory,
         )
+        reply_text = synth.reply_text
+        llm_ms = synth.llm_ms
+        fallback_used = synth.fallback_used
         if memory is not None:
             memory.add_turn(transcript, reply_text)
 
@@ -196,6 +217,8 @@ class CascadedPipeline:
                     "language": decision.language,
                     "tts_engine": self.tts.engine_name,
                     "escalate_to_host": bool(tool_result and tool_result.escalate_to_host),
+                    "tool_name": tool_result.tool_name if tool_result else None,
+                    "tool_data": tool_result.data if tool_result else {},
                     "reservation": (
                         tool_result.data.get("reservation")
                         if tool_result and tool_result.tool_name == "create_reservation"
@@ -230,6 +253,8 @@ class CascadedPipeline:
             router_target=decision.router_target,
             routing_reason=decision.routing_reason,
             fallback_used=fallback_used,
+            faithfulness_guardrail_triggered=synth.guardrail_triggered,
+            faithfulness_violation_reason=synth.guardrail_reason,
             ontology_nodes_visited=tool_result.ontology_nodes_visited if tool_result else [],
             graph_paths=tool_result.graph_paths if tool_result else [],
             safety_verdict=tool_result.safety_verdict if tool_result else "NOT_APPLICABLE",

@@ -41,6 +41,8 @@ class TurnTelemetry(BaseModel):
     router_target: str
     routing_reason: str = ""
     fallback_used: bool = False
+    faithfulness_guardrail_triggered: bool = False
+    faithfulness_violation_reason: str = ""
     ontology_nodes_visited: list[str] = Field(default_factory=list)
     graph_paths: list[list[str]] = Field(default_factory=list)
     safety_verdict: str = "NOT_APPLICABLE"

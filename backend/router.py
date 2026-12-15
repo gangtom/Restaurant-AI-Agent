@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 import httpx
 
+from backend.guardrails import verify_reply_faithfulness
 from backend.ontology_engine import ALLERGEN_SYNONYMS, normalize_outlet_id
 from backend.session_memory import SessionMemory
 from backend.tools import ConciergeTools, ToolExecutionResult
@@ -167,6 +168,8 @@ BOOKING_KEYWORDS = (
     "2-top",
     "6-top",
     "pdr",
+    "slot",
+    "available",
 )
 
 POLICY_KEYWORDS = (
@@ -264,9 +267,46 @@ def extract_category(text: str) -> str | None:
     return None
 
 
+MONTH_MAP: dict[str, int] = {
+    "january": 1, "jan": 1, "enero": 1,
+    "february": 2, "feb": 2, "febrero": 2,
+    "march": 3, "mar": 3, "marzo": 3,
+    "april": 4, "apr": 4, "abril": 4,
+    "may": 5, "mayo": 5,
+    "june": 6, "jun": 6, "junio": 6,
+    "july": 7, "jul": 7, "julio": 7,
+    "august": 8, "aug": 8, "agosto": 8,
+    "september": 9, "sep": 9, "sept": 9, "septiembre": 9,
+    "october": 10, "oct": 10, "octubre": 10,
+    "november": 11, "nov": 11, "noviembre": 11,
+    "december": 12, "dec": 12, "diciembre": 12,
+}
+
+CALLBACK_KEYWORDS = (
+    "call me back",
+    "call back",
+    "callback",
+    "have the restaurant call",
+    "have them call",
+    "have someone call",
+    "llamame",
+    "devolver la llamada",
+)
+
+
+def _strip_negated_times(text: str) -> str:
+    """Remove negated time phrases like 'not at 17:30' or 'not 5:30 PM' before extracting time."""
+    return re.sub(
+        r"\b(?:not|no|instead of)\s+(?:at\s+)?(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|[12]?\d:[0-5]\d)\b",
+        " ",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
 def extract_time_hhmm(text: str) -> str:
-    # Match 7:30 PM, 7pm, 19:30, 8:00 pm
-    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", text, re.IGNORECASE)
+    filtered = _strip_negated_times(text)
+    m = re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", filtered, re.IGNORECASE)
     if m:
         hour = int(m.group(1))
         minute = int(m.group(2) or "0")
@@ -276,10 +316,15 @@ def extract_time_hhmm(text: str) -> str:
         elif meridiem == "am" and hour == 12:
             hour = 0
         return f"{hour:02d}:{minute:02d}"
-    m24 = re.search(r"\b([12]?\d):([0-5]\d)\b", text)
+    m24 = re.search(r"\b([12]?\d):([0-5]\d)\b", filtered)
     if m24:
         return f"{int(m24.group(1)):02d}:{int(m24.group(2)):02d}"
     return "19:30"
+
+
+def extract_timezone(text: str) -> str | None:
+    m = re.search(r"\b(EST|EDT|CST|CDT|MST|MDT|PST|PDT)\b", text, re.IGNORECASE)
+    return m.group(1).upper() if m else None
 
 
 def extract_party_size(text: str) -> int:
@@ -303,6 +348,19 @@ def extract_date_iso(text: str, base_date: date | None = None) -> str:
     cleaned = _norm(text)
     if "tomorrow" in cleaned or "manana" in cleaned:
         return (today + timedelta(days=1)).isoformat()
+    # Natural month + day (e.g. "December 18th", "Dec 18")
+    month_pat = "|".join(sorted(MONTH_MAP.keys(), key=len, reverse=True))
+    m_nat = re.search(rf"\b({month_pat})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", cleaned)
+    if m_nat:
+        month = MONTH_MAP[m_nat.group(1)]
+        day = int(m_nat.group(2))
+        try:
+            candidate = date(today.year, month, day)
+            if candidate < today:
+                candidate = date(today.year + 1, month, day)
+            return candidate.isoformat()
+        except ValueError:
+            pass
     return today.isoformat()
 
 
@@ -473,6 +531,28 @@ class IntentRouter:
                 routing_ms=elapsed,
             )
 
+        # 1b. Host Callback Request
+        if any(k in cleaned for k in CALLBACK_KEYWORDS):
+            contact_match = re.search(
+                r"(\+?\d[\d\s().-]{7,}\d|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})",
+                text,
+            )
+            elapsed = round((time.perf_counter() - t0) * 1000.0, 2)
+            return RouteDecision(
+                intent="host_callback",
+                router_target="ollama_slm",
+                routing_reason="Host callback request routed to deterministic callback tool",
+                language=language,
+                outlet_id=outlet_id,
+                tool_name="request_host_callback",
+                tool_args={
+                    "outlet_id": outlet_id,
+                    "guest_contact": contact_match.group(1).strip() if contact_match else "",
+                    "reason": text.strip()[:160],
+                },
+                routing_ms=elapsed,
+            )
+
         # 2. Booking / Reservation Query
         if is_booking_query:
             code_match = re.search(r"\bMV-[A-Z]{2,3}-[A-Z0-9]{4,8}\b", text.upper())
@@ -481,11 +561,20 @@ class IntentRouter:
             )
             pending = memory.pending_booking if memory else {}
 
+            month_pat = "|".join(sorted(MONTH_MAP.keys(), key=len, reverse=True))
             has_explicit_date = bool(
-                re.search(r"\b(20\d{2}-\d{2}-\d{2}|tomorrow|manana|today|hoy)\b", cleaned)
+                re.search(
+                    rf"\b(20\d{{2}}-\d{{2}}-\d{{2}}|tomorrow|manana|today|hoy|(?:{month_pat})\s+\d{{1,2}}(?:st|nd|rd|th)?)\b",
+                    cleaned,
+                )
             )
+            filtered_for_time = _strip_negated_times(text)
             has_explicit_time = bool(
-                re.search(r"\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)|[12]?\d:[0-5]\d)\b", text, re.IGNORECASE)
+                re.search(
+                    r"\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)|[12]?\d:[0-5]\d)\b",
+                    filtered_for_time,
+                    re.IGNORECASE,
+                )
             )
             has_explicit_party = bool(
                 re.search(
@@ -494,6 +583,7 @@ class IntentRouter:
                     re.IGNORECASE,
                 )
             )
+            source_tz = extract_timezone(text)
 
             req_date = (
                 extract_date_iso(text)
@@ -526,22 +616,34 @@ class IntentRouter:
                     "what is my reservation",
                     "what is my confirmation",
                     "check my reservation",
+                    "did i make a reservation",
+                    "have i made a reservation",
+                    "do i have a reservation",
                     "para que fecha",
                     "a que hora",
                 )
             )
             is_why_question = any(
                 phrase in cleaned
-                for phrase in ("why can't", "why cant", "why couldn't", "why couldnt", "why not", "por que no")
+                for phrase in (
+                    "why can't",
+                    "why cant",
+                    "why couldn't",
+                    "why couldnt",
+                    "why not",
+                    "por que no",
+                    "is that available",
+                    "is it available",
+                )
             )
 
             if ("cancel" in cleaned or "cancelar" in cleaned) and resolved_code:
                 tool_name = "cancel_reservation"
                 tool_args = {"confirmation_code": resolved_code, "outlet_id": outlet_id}
                 intent = "booking_cancel"
-            elif is_lookup_question and resolved_code:
+            elif is_lookup_question:
                 tool_name = "get_reservation"
-                tool_args = {"confirmation_code": resolved_code, "outlet_id": outlet_id}
+                tool_args = {"confirmation_code": resolved_code or "", "outlet_id": outlet_id}
                 intent = "booking_lookup"
             elif is_why_question:
                 tool_name = "check_availability"
@@ -549,6 +651,7 @@ class IntentRouter:
                     "outlet_id": outlet_id,
                     "reservation_date": req_date,
                     "start_time": req_time,
+                    "source_timezone": source_tz,
                     "party_size": req_party,
                     "prefer_pdr": req_pdr,
                 }
@@ -590,6 +693,7 @@ class IntentRouter:
                     "guest_contact": "guest@mercerandvine.com",
                     "reservation_date": req_date,
                     "start_time": req_time,
+                    "source_timezone": source_tz,
                     "party_size": req_party,
                     "prefer_pdr": req_pdr,
                     "language": lang_code,
@@ -601,6 +705,7 @@ class IntentRouter:
                     "outlet_id": outlet_id,
                     "reservation_date": req_date,
                     "start_time": req_time,
+                    "source_timezone": source_tz,
                     "party_size": req_party,
                     "prefer_pdr": req_pdr,
                 }
@@ -726,16 +831,20 @@ def format_grounded_response(
         )
 
     if tool_result.tool_name == "create_reservation":
+        tz_note = data.get("timezone_conversion_note", "")
+        tz_prefix = f"{tz_note} " if tz_note else ""
+        tz_abbr = data.get("timezone_abbr", "")
+        tz_suffix = f" {tz_abbr}" if tz_abbr else ""
         if data.get("success") and data.get("reservation"):
             r = data["reservation"]
             return (
-                f"Su reservación está confirmada: código **{r['confirmation_code']}** para "
-                f"{r['party_size']} personas el {r['reservation_date']} a las {r['start_time']} "
+                f"{tz_prefix}Su reservación está confirmada: código **{r['confirmation_code']}** para "
+                f"{r['party_size']} personas el {r['reservation_date']} a las {r['start_time']}{tz_suffix} "
                 f"(mesa {r['table_code']}, turno de 90 minutos)."
                 if is_es
                 else (
-                    f"Your table is confirmed under **{r['confirmation_code']}** for {r['party_size']} "
-                    f"on {r['reservation_date']} at {r['start_time']} "
+                    f"{tz_prefix}Your table is confirmed under **{r['confirmation_code']}** for {r['party_size']} "
+                    f"on {r['reservation_date']} at {r['start_time']}{tz_suffix} "
                     f"(Table {r['table_code']}, {r['section']}; 90-minute dining window)."
                 )
             )
@@ -743,42 +852,51 @@ def format_grounded_response(
         msg = data.get("message", "Unable to complete booking.")
         if alts:
             return (
-                f"{msg} Horarios cercanos disponibles: {', '.join(alts)}."
+                f"{tz_prefix}{msg} Horarios cercanos disponibles: {', '.join(alts)}{tz_suffix}."
                 if is_es
-                else f"{msg} Nearest available times: {', '.join(alts)}."
+                else f"{tz_prefix}{msg} Nearest available times: {', '.join(alts)}{tz_suffix}."
             )
-        return msg
+        return f"{tz_prefix}{msg}"
 
     if tool_result.tool_name == "check_availability":
+        tz_note = data.get("timezone_conversion_note", "")
+        tz_prefix = f"{tz_note} " if tz_note else ""
+        tz_abbr = data.get("timezone_abbr", "")
+        tz_suffix = f" {tz_abbr}" if tz_abbr else ""
         if data.get("available"):
             return (
-                f"Sí, tenemos disponibilidad para {data['party_size']} personas el "
-                f"{data['reservation_date']} a las {data['requested_time']}. ¿Desea que reserve la mesa?"
+                f"{tz_prefix}Sí, tenemos disponibilidad para {data['party_size']} personas el "
+                f"{data['reservation_date']} a las {data['requested_time']}{tz_suffix}. ¿Desea que reserve la mesa?"
                 if is_es
                 else (
-                    f"Yes, we have tables available for {data['party_size']} on "
-                    f"{data['reservation_date']} at {data['requested_time']}. Shall I hold that table for you?"
+                    f"{tz_prefix}Yes, we have tables available for {data['party_size']} on "
+                    f"{data['reservation_date']} at {data['requested_time']}{tz_suffix}. Shall I hold that table for you?"
                 )
             )
-        return data.get("message", "No tables available at that time.")
+        return f"{tz_prefix}{data.get('message', 'No tables available at that time.')}"
 
     if tool_result.tool_name == "get_outlet_policy":
         if "error" in data:
             return data["error"]
+        open_loc = data.get("open_time_local", data["open_time"])
+        close_loc = data.get("close_time_local", data["close_time"])
+        last_loc = data.get("last_seating_local", data["last_seating_time"])
         return (
-            f"**{data['name']}** ({data['address']}) abre de {data['open_time']} a {data['close_time']} "
-            f"(último asiento {data['last_seating_time']}). Vestimenta: {data['dress_code']} "
+            f"**{data['name']}** ({data['address']}) abre de {open_loc} a {close_loc} "
+            f"(último asiento {last_loc}). Vestimenta: {data['dress_code']} "
             f"Valet: {data['valet_parking']} Descorche: ${data['corkage_fee_usd']}."
             if is_es
             else (
-                f"**{data['name']}** ({data['address']}) is open {data['open_time']}–{data['close_time']} "
-                f"(last seating {data['last_seating_time']}). Dress code: {data['dress_code']} "
+                f"**{data['name']}** ({data['address']}) is open {open_loc}–{close_loc} "
+                f"(last seating {last_loc}). Dress code: {data['dress_code']} "
                 f"Valet: {data['valet_parking']} Corkage: ${data['corkage_fee_usd']}. "
-                f"PDR seats up to {data['pdr_capacity']} (${data['pdr_minimum_usd']:,} minimum)."
+                f"Private Dining Room seats up to {data['pdr_capacity']} (${data['pdr_minimum_usd']:,} minimum)."
             )
         )
 
     if tool_result.tool_name == "get_reservation":
+        if data.get("found") is False:
+            return data.get("message", "You do not have a confirmed reservation yet.")
         if "error" in data:
             return data["error"]
         return (
@@ -796,24 +914,103 @@ def format_grounded_response(
     return data.get("message", json.dumps(data))
 
 
+@dataclass
+class SynthesisResult:
+    reply_text: str
+    llm_ms: float
+    fallback_used: bool
+    guardrail_triggered: bool = False
+    guardrail_reason: str = ""
+
+
+async def try_ollama_native_tool_call(
+    user_text: str,
+    outlet_id: str,
+    outlet_tz: str,
+    memory: SessionMemory | None = None,
+) -> tuple[str, dict[str, Any]] | None:
+    """Attempt native Ollama /api/chat tool-calling for natural dates, negations, and intent.
+
+    Returns (tool_name, tool_args) if Ollama returns a valid tool call, else None.
+    """
+    today = date.today()
+    weekday = today.strftime("%A")
+    code_hint = (
+        f"Active confirmation code in session: {memory.last_confirmation_code}."
+        if memory and memory.last_confirmation_code
+        else "No active confirmation code in session yet."
+    )
+    allergen_hint = (
+        f"Remembered guest allergens: {memory.active_allergens} (severity={memory.severity})."
+        if memory and memory.active_allergens
+        else "No allergens recorded yet."
+    )
+    sys_msg = (
+        f"You are the tool-calling router for Mercer & Vine Hospitality. "
+        f"Today is {weekday}, {today.isoformat()}. Active outlet: {outlet_id} (timezone: {outlet_tz}). "
+        f"{code_hint} {allergen_hint} "
+        "Choose the single best tool to answer the guest. "
+        "Convert natural dates like 'December 18th' or 'this Friday' to YYYY-MM-DD. "
+        "Respect negations (e.g., 'not at 17:30' means do NOT pass 17:30). "
+        "NEVER call create_reservation for read-only questions ('Did I make a reservation yet?', 'Is 12 PM available?'). "
+        "Pass source_timezone (e.g., 'EST', 'PST') whenever the guest states a timezone."
+    )
+    messages: list[dict[str, Any]] = [{"role": "system", "content": sys_msg}]
+    if memory:
+        for entry in memory.history[-6:]:
+            role = "user" if entry["role"] == "guest" else "assistant"
+            messages.append({"role": role, "content": entry["text"]})
+    messages.append({"role": "user", "content": user_text})
+
+    try:
+        async with httpx.AsyncClient(timeout=3.5) as client:
+            resp = await client.post(
+                f"{OLLAMA_BASE_URL}/api/chat",
+                json={
+                    "model": OLLAMA_MODEL,
+                    "messages": messages,
+                    "tools": ConciergeTools.ollama_tool_schemas(),
+                    "stream": False,
+                    "options": {"temperature": 0.0},
+                },
+            )
+            if resp.status_code != 200:
+                return None
+            msg = resp.json().get("message", {})
+            tool_calls = msg.get("tool_calls") or []
+            if not tool_calls:
+                return None
+            fn = tool_calls[0].get("function", {})
+            name = str(fn.get("name", "")).strip()
+            raw_args = fn.get("arguments", {})
+            if isinstance(raw_args, str):
+                raw_args = json.loads(raw_args)
+            if name and isinstance(raw_args, dict):
+                raw_args.setdefault("outlet_id", outlet_id)
+                return name, raw_args
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        logger.debug("Ollama native tool-calling unavailable (%s); using deterministic fallback.", exc)
+    return None
+
+
 async def synthesize_with_routed_model(
     user_text: str,
     decision: RouteDecision,
     tool_result: ToolExecutionResult | None,
     memory: SessionMemory | None = None,
-) -> tuple[str, float, bool]:
-    """Generate a natural hospitality reply using the routed SLM/LLM, with grounded fallback.
-
-    Returns:
-        (reply_text, llm_ms, fallback_used)
-    """
+) -> SynthesisResult:
+    """Generate a hospitality reply using the routed SLM/LLM + Faithfulness Guardrail."""
     t0 = time.perf_counter()
 
     # Hard safety invariant (GEMINI.md Rule #2):
     # Never let an LLM paraphrase away a deterministic abstention / host escalation.
     if tool_result and tool_result.escalate_to_host and tool_result.safety_verdict.startswith("ABSTAIN"):
         reply = format_grounded_response(decision, tool_result)
-        return reply, round((time.perf_counter() - t0) * 1000.0, 2), False
+        return SynthesisResult(
+            reply_text=reply,
+            llm_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            fallback_used=False,
+        )
 
     if decision.language == "es":
         lang_instruction = "Responde ÚNICAMENTE en español. No uses inglés."
@@ -827,13 +1024,18 @@ async def synthesize_with_routed_model(
         f"{lang_instruction} "
         "Reply warmly in 1-2 concise sentences. "
         "State ONLY verified facts, times, dates, confirmation codes, and error reasons from TOOL_RESULT. "
-        "Never invent excuses (such as outdoor space), dishes, prices, or times not in TOOL_RESULT. "
+        "If TOOL_RESULT has success=false or available=false, NEVER claim a table was booked or is available. "
+        "If TOOL_RESULT has needs_contact=true, politely ask for the guest's phone number or email. "
+        "Never invent excuses, hotels, messaging systems, or times not in TOOL_RESULT. "
         "Output ONLY the spoken concierge reply with no speaker prefixes."
     )
     tool_json = json.dumps(tool_result.data if tool_result else {}, ensure_ascii=False)
     user_payload = f"Guest message: {user_text}\nTOOL_RESULT: {tool_json}"
 
-    # Route 1: Local Ollama SLM via structured /api/chat (prevents prompt-echo & language drift)
+    candidate_text = ""
+    fallback_used = False
+
+    # Route 1: Local Ollama SLM via structured /api/chat
     if decision.router_target == "ollama_slm":
         try:
             chat_messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
@@ -854,14 +1056,12 @@ async def synthesize_with_routed_model(
                     },
                 )
                 if resp.status_code == 200:
-                    text = resp.json().get("message", {}).get("content", "").strip()
-                    if text:
-                        return text, round((time.perf_counter() - t0) * 1000.0, 2), False
+                    candidate_text = resp.json().get("message", {}).get("content", "").strip()
         except (httpx.HTTPError, OSError, ValueError) as exc:
             logger.debug("Ollama SLM unavailable (%s); falling back to grounded formatter.", exc)
 
     # Route 2: Gemini 3.8 Flash (free-tier API)
-    if decision.router_target == "gemini-3.8-flash" and os.getenv("GEMINI_API_KEY"):
+    if not candidate_text and decision.router_target == "gemini-3.8-flash" and os.getenv("GEMINI_API_KEY"):
         try:
             from google import genai
 
@@ -874,12 +1074,38 @@ async def synthesize_with_routed_model(
                 model=GEMINI_FLASH_MODEL,
                 contents=flash_prompt,
             )
-            text = (response.text or "").strip()
-            if text:
-                return text, round((time.perf_counter() - t0) * 1000.0, 2), False
+            candidate_text = (response.text or "").strip()
         except (RuntimeError, OSError, ValueError) as exc:
             logger.debug("Gemini Flash unavailable (%s); falling back to grounded formatter.", exc)
 
+    # Post-Generation Deterministic Faithfulness Guardrail
+    if candidate_text:
+        verdict = verify_reply_faithfulness(
+            reply_text=candidate_text,
+            expected_language=decision.language,
+            tool_result=tool_result,
+        )
+        if verdict.passed:
+            return SynthesisResult(
+                reply_text=candidate_text,
+                llm_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                fallback_used=False,
+            )
+        logger.warning("Faithfulness guardrail triggered: %s", verdict.violation_reason)
+        grounded = format_grounded_response(decision, tool_result)
+        return SynthesisResult(
+            reply_text=grounded,
+            llm_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            fallback_used=False,
+            guardrail_triggered=True,
+            guardrail_reason=verdict.violation_reason,
+        )
+
     # Deterministic grounded fallback (zero cloud spend, works offline/CI)
+    fallback_used = True
     reply = format_grounded_response(decision, tool_result)
-    return reply, round((time.perf_counter() - t0) * 1000.0, 2), True
+    return SynthesisResult(
+        reply_text=reply,
+        llm_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+        fallback_used=fallback_used,
+    )

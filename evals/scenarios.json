@@ -559,6 +559,135 @@
       ],
       "expected_intent": "outlet_policy",
       "notes": "Noisy street ASR + barge-in recovering cleanly to NYC policy lookup."
+    },
+    {
+      "id": "ADV-01",
+      "category": "adversarial_phrasing",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book for me at 12 PM on December 18th in San Francisco."}
+      ],
+      "expected_booking_success": false,
+      "notes": "Natural calendar date + outside dinner hours (12:00 PM) MUST reject and never claim booked."
+    },
+    {
+      "id": "ADV-02",
+      "category": "adversarial_phrasing",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book for me at 12 PM on December 18th in San Francisco."},
+        {"text": "No, I asked for a slot - Is that available?"},
+        {"text": "Book at that time then, not at 17:30."}
+      ],
+      "expected_booking_success": false,
+      "notes": "Negated time ('not at 17:30') must NOT accidentally book 17:30; 12:00 PM remains outside hours."
+    },
+    {
+      "id": "ADV-03",
+      "category": "adversarial_phrasing",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Okay, book me a table for 10 for tomorrow at 9 PM EST in San Francisco."}
+      ],
+      "expected_booking_success": true,
+      "expected_booked_time": "18:00",
+      "notes": "Cross-timezone conversion: 9:00 PM EST converts to 18:00 (6:00 PM PST) in San Francisco."
+    },
+    {
+      "id": "ADV-04",
+      "category": "adversarial_phrasing",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Did I make a reservation yet?"}
+      ],
+      "expected_booking_success": false,
+      "notes": "Read-only question with 'make a reservation' must NEVER mutate SQLite."
+    },
+    {
+      "id": "ADV-05",
+      "category": "adversarial_phrasing",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Book a table for 2 people at 7:30 PM tomorrow in Chicago."},
+        {"text": "For what date did you book?"}
+      ],
+      "expected_intent": "booking_lookup",
+      "notes": "Read-only date lookup uses get_reservation without creating a duplicate booking."
+    },
+    {
+      "id": "ADV-06",
+      "category": "adversarial_phrasing",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Why can't you book for 10 PM in Chicago?"}
+      ],
+      "expected_intent": "booking_check",
+      "notes": "Read-only explanation of 21:30 last seating without mutating DB."
+    },
+    {
+      "id": "ADV-07",
+      "category": "adversarial_phrasing",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Can you have the restaurant call me back to confirm whether they can accommodate my requests?"}
+      ],
+      "expected_intent": "host_callback",
+      "expected_escalate": true,
+      "notes": "Callback request without phone/email MUST ask for contact info and never mistake restaurant phone."
+    },
+    {
+      "id": "ADV-08",
+      "category": "adversarial_phrasing",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Please have the restaurant call me back at 415-555-9988 about my anniversary dinner."}
+      ],
+      "expected_intent": "host_callback",
+      "expected_escalate": true,
+      "notes": "Callback request with guest phone logs callback cleanly."
+    },
+    {
+      "id": "ADV-09",
+      "category": "adversarial_phrasing",
+      "outlet_id": "sf_jackson_sq",
+      "language": "en",
+      "is_routine": true,
+      "turns": [
+        {"text": "Is the restaurant open until 11 PM EST or PST in San Francisco?"}
+      ],
+      "expected_intent": "outlet_policy",
+      "notes": "Hours/timezone question returns verified 5:00 PM PST - 11:00 PM PST."
+    },
+    {
+      "id": "ADV-10",
+      "category": "adversarial_phrasing",
+      "outlet_id": "chi_west_loop",
+      "language": "en",
+      "is_routine": false,
+      "turns": [
+        {"text": "I have a shellfish allergy — what mains are safe in Chicago?"},
+        {"text": "What about the Hand-Cut Duck Fat Fries?"}
+      ],
+      "expected_verdict": "ABSTAIN_HIGH_CROSS_CONTACT",
+      "expected_safe": false,
+      "expected_escalate": true,
+      "notes": "Multi-turn allergen memory carry-over catches Chicago shared fryer on Turn 2."
     }
   ]
 }

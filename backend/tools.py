@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from backend.booking_engine import DEFAULT_DB_PATH, BookingEngine
 from backend.ontology_engine import (
@@ -26,6 +28,76 @@ OUTLET_DISPLAY_NAMES: dict[str, str] = {
     "chi_west_loop": "Chicago West Loop",
     "mia_brickell": "Miami Brickell",
 }
+
+TIMEZONE_ALIASES: dict[str, str] = {
+    "EST": "America/New_York",
+    "EDT": "America/New_York",
+    "ET": "America/New_York",
+    "EASTERN": "America/New_York",
+    "CST": "America/Chicago",
+    "CDT": "America/Chicago",
+    "CT": "America/Chicago",
+    "CENTRAL": "America/Chicago",
+    "MST": "America/Denver",
+    "MDT": "America/Denver",
+    "MT": "America/Denver",
+    "MOUNTAIN": "America/Denver",
+    "PST": "America/Los_Angeles",
+    "PDT": "America/Los_Angeles",
+    "PT": "America/Los_Angeles",
+    "PACIFIC": "America/Los_Angeles",
+}
+
+IANA_TO_ABBR: dict[str, str] = {
+    "America/New_York": "EST",
+    "America/Chicago": "CST",
+    "America/Denver": "MST",
+    "America/Los_Angeles": "PST",
+}
+
+
+def format_12h(hhmm: str) -> str:
+    """Convert '21:30' to '9:30 PM'."""
+    try:
+        hours, minutes = map(int, hhmm.split(":"))
+    except ValueError:
+        return hhmm
+    suffix = "AM" if hours < 12 else "PM"
+    h12 = hours % 12 or 12
+    return f"{h12}:{minutes:02d} {suffix}"
+
+
+def convert_time_to_outlet_tz(
+    hhmm: str,
+    reservation_date: str,
+    source_tz_ref: str | None,
+    outlet_iana_tz: str,
+) -> tuple[str, str, str | None]:
+    """Deterministically convert a guest-supplied time into the outlet's local timezone."""
+    if not source_tz_ref:
+        return hhmm, reservation_date, None
+    key = source_tz_ref.strip().upper()
+    src_iana = TIMEZONE_ALIASES.get(key, source_tz_ref.strip())
+    try:
+        src_zone = ZoneInfo(src_iana)
+        dst_zone = ZoneInfo(outlet_iana_tz)
+        d = date.fromisoformat(reservation_date) if reservation_date else date.today()
+        hours, minutes = map(int, hhmm.split(":"))
+        dt_src = datetime(d.year, d.month, d.day, hours, minutes, tzinfo=src_zone)
+        dt_dst = dt_src.astimezone(dst_zone)
+        local_hhmm = dt_dst.strftime("%H:%M")
+        local_date = dt_dst.date().isoformat()
+        if src_iana == outlet_iana_tz:
+            return local_hhmm, local_date, None
+        src_abbr = key if key in TIMEZONE_ALIASES else dt_src.tzname() or src_iana
+        dst_abbr = IANA_TO_ABBR.get(outlet_iana_tz, dt_dst.tzname() or outlet_iana_tz)
+        note = (
+            f"{format_12h(hhmm)} {src_abbr} is "
+            f"{format_12h(local_hhmm)} {dst_abbr} ({local_hhmm} local outlet time)."
+        )
+        return local_hhmm, local_date, note
+    except (ValueError, KeyError):
+        return hhmm, reservation_date, None
 
 
 @dataclass
@@ -121,41 +193,72 @@ class ConciergeTools:
         if tool_name == "get_outlet_policy":
             policy = self.booking.get_outlet_policy(outlet_id)
             elapsed = (time.perf_counter() - t0) * 1000.0
+            if policy:
+                pdata = policy.model_dump()
+                tz_abbr = IANA_TO_ABBR.get(policy.timezone, policy.timezone)
+                pdata["restaurant_phone"] = policy.phone
+                pdata["timezone_abbr"] = tz_abbr
+                pdata["open_time_local"] = f"{format_12h(policy.open_time)} {tz_abbr}"
+                pdata["last_seating_local"] = f"{format_12h(policy.last_seating_time)} {tz_abbr}"
+                pdata["close_time_local"] = f"{format_12h(policy.close_time)} {tz_abbr}"
+                pdata["private_dining_room_max_seats"] = policy.pdr_capacity
+                pdata["private_dining_room_minimum_usd"] = policy.pdr_minimum_usd
+            else:
+                pdata = {"error": f"Unknown outlet {outlet_id}"}
             return ToolExecutionResult(
                 tool_name=tool_name,
-                data=policy.model_dump() if policy else {"error": f"Unknown outlet {outlet_id}"},
+                data=pdata,
                 ambient_status=f"Consulting {outlet_label} house guide...",
                 safety_verdict="NOT_APPLICABLE",
                 latency_ms=round(elapsed, 2),
             )
 
         if tool_name == "check_availability":
+            policy = self.booking.get_outlet_policy(outlet_id)
+            outlet_tz = policy.timezone if policy else "America/New_York"
+            tz_abbr = IANA_TO_ABBR.get(outlet_tz, outlet_tz)
+            raw_time = str(args.get("start_time", "19:30"))
+            raw_date = str(args.get("reservation_date", ""))
+            local_time, local_date, tz_note = convert_time_to_outlet_tz(
+                raw_time, raw_date, args.get("source_timezone"), outlet_tz
+            )
             avail = self.booking.check_availability(
                 outlet_id=outlet_id,
-                reservation_date=str(args.get("reservation_date", "")),
-                start_time=str(args.get("start_time", "19:30")),
+                reservation_date=local_date,
+                start_time=local_time,
                 party_size=int(args.get("party_size", 2)),
                 prefer_pdr=bool(args.get("prefer_pdr", False)),
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
             party = int(args.get("party_size", 2))
-            start_t = str(args.get("start_time", "19:30"))
+            adata = avail.model_dump()
+            adata["timezone_abbr"] = tz_abbr
+            if tz_note:
+                adata["timezone_conversion_note"] = tz_note
             return ToolExecutionResult(
                 tool_name=tool_name,
-                data=avail.model_dump(),
-                ambient_status=f"Checking {outlet_label} {party}-top availability at {start_t}...",
+                data=adata,
+                ambient_status=f"Checking {outlet_label} {party}-top availability at {local_time} {tz_abbr}...",
                 safety_verdict="NOT_APPLICABLE",
                 escalate_to_host=avail.escalate_to_host,
                 latency_ms=round(elapsed, 2),
             )
 
         if tool_name == "create_reservation":
+            policy = self.booking.get_outlet_policy(outlet_id)
+            outlet_tz = policy.timezone if policy else "America/New_York"
+            tz_abbr = IANA_TO_ABBR.get(outlet_tz, outlet_tz)
+            raw_time = str(args.get("start_time", "19:30"))
+            raw_date = str(args.get("reservation_date", ""))
+            local_time, local_date, tz_note = convert_time_to_outlet_tz(
+                raw_time, raw_date, args.get("source_timezone"), outlet_tz
+            )
             res = self.booking.create_reservation(
                 outlet_id=outlet_id,
                 guest_name=str(args.get("guest_name", "Valued Guest")),
                 guest_contact=str(args.get("guest_contact", "guest@mercerandvine.com")),
-                reservation_date=str(args.get("reservation_date", "")),
-                start_time=str(args.get("start_time", "19:30")),
+                reservation_date=local_date,
+                start_time=local_time,
                 party_size=int(args.get("party_size", 2)),
                 special_requests=str(args.get("special_requests", "")),
                 language=str(args.get("language", "en")),
@@ -163,15 +266,18 @@ class ConciergeTools:
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
             party = int(args.get("party_size", 2))
-            start_t = str(args.get("start_time", "19:30"))
+            rdata = res.model_dump()
+            rdata["timezone_abbr"] = tz_abbr
+            if tz_note:
+                rdata["timezone_conversion_note"] = tz_note
             status = (
-                f"Holding {party}-top at {start_t} · {outlet_label}"
+                f"Holding {party}-top at {local_time} {tz_abbr} · {outlet_label}"
                 if res.success
                 else f"Checking alternative tables at {outlet_label}..."
             )
             return ToolExecutionResult(
                 tool_name=tool_name,
-                data=res.model_dump(),
+                data=rdata,
                 ambient_status=status,
                 safety_verdict="NOT_APPLICABLE",
                 escalate_to_host=res.escalate_to_host,
@@ -179,11 +285,16 @@ class ConciergeTools:
             )
 
         if tool_name == "get_reservation":
-            rec = self.booking.get_reservation(str(args.get("confirmation_code", "")))
+            code = str(args.get("confirmation_code", "")).strip()
+            rec = self.booking.get_reservation(code) if code else None
             elapsed = (time.perf_counter() - t0) * 1000.0
             return ToolExecutionResult(
                 tool_name=tool_name,
-                data=rec.model_dump() if rec else {"error": "Reservation not found"},
+                data=(
+                    rec.model_dump()
+                    if rec
+                    else {"found": False, "message": "You do not have a confirmed reservation yet."}
+                ),
                 ambient_status="Looking up reservation record...",
                 latency_ms=round(elapsed, 2),
             )
@@ -214,6 +325,46 @@ class ConciergeTools:
                 latency_ms=round(elapsed, 2),
             )
 
+        if tool_name == "request_host_callback":
+            guest_contact = str(args.get("guest_contact", "")).strip()
+            reason = str(args.get("reason", "Special dining request")).strip()
+            policy = self.booking.get_outlet_policy(outlet_id)
+            rest_phone = policy.phone if policy else ""
+            elapsed = (time.perf_counter() - t0) * 1000.0
+            if not guest_contact or guest_contact == "guest@mercerandvine.com":
+                return ToolExecutionResult(
+                    tool_name=tool_name,
+                    data={
+                        "success": False,
+                        "needs_contact": True,
+                        "restaurant_phone": rest_phone,
+                        "message": (
+                            f"I'd be happy to arrange a callback from our {outlet_label} host desk. "
+                            "Could you please share your phone number or email address so they can reach you?"
+                        ),
+                    },
+                    ambient_status=f"Preparing host callback request · {outlet_label}...",
+                    escalate_to_host=True,
+                    latency_ms=round(elapsed, 2),
+                )
+            return ToolExecutionResult(
+                tool_name=tool_name,
+                data={
+                    "success": True,
+                    "needs_contact": False,
+                    "guest_contact": guest_contact,
+                    "reason": reason,
+                    "restaurant_phone": rest_phone,
+                    "message": (
+                        f"I've logged a callback request for our {outlet_label} host desk to reach you at "
+                        f"{guest_contact} regarding: {reason}."
+                    ),
+                },
+                ambient_status=f"Notifying {outlet_label} host desk for callback...",
+                escalate_to_host=True,
+                latency_ms=round(elapsed, 2),
+            )
+
         elapsed = (time.perf_counter() - t0) * 1000.0
         return ToolExecutionResult(
             tool_name=tool_name,
@@ -221,6 +372,220 @@ class ConciergeTools:
             ambient_status="Consulting concierge desk...",
             latency_ms=round(elapsed, 2),
         )
+
+    @staticmethod
+    def ollama_tool_schemas() -> list[dict[str, Any]]:
+        """OpenAI/Ollama-compatible tool schemas for native /api/chat tool calling."""
+        return [
+            {
+                "type": "function",
+                "function": {
+                    "name": "check_dish_safety",
+                    "description": (
+                        "REQUIRED for every specific dish allergen, hidden ingredient, or cross-contact check."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "outlet_id": {
+                                "type": "string",
+                                "enum": ["nyc_soho", "sf_jackson_sq", "chi_west_loop", "mia_brickell"],
+                            },
+                            "dish_name": {"type": "string"},
+                            "allergens": {"type": "array", "items": {"type": "string"}},
+                            "severity": {"type": "string", "enum": ["standard", "anaphylaxis"]},
+                            "language": {"type": "string", "enum": ["en", "es"]},
+                        },
+                        "required": ["outlet_id", "dish_name", "allergens"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "find_safe_dishes",
+                    "description": "Find all safe, unsafe, and abstained dishes at an outlet for given allergens.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "outlet_id": {
+                                "type": "string",
+                                "enum": ["nyc_soho", "sf_jackson_sq", "chi_west_loop", "mia_brickell"],
+                            },
+                            "allergens": {"type": "array", "items": {"type": "string"}},
+                            "category": {
+                                "type": "string",
+                                "enum": ["starter", "raw_bar", "main", "side", "dessert"],
+                            },
+                            "severity": {"type": "string", "enum": ["standard", "anaphylaxis"]},
+                            "language": {"type": "string", "enum": ["en", "es"]},
+                        },
+                        "required": ["outlet_id", "allergens"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_outlet_policy",
+                    "description": (
+                        "Get verified operating hours, local timezone, dress code, valet parking, "
+                        "corkage fee, and Private Dining Room (PDR) capacity/minimums."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "outlet_id": {
+                                "type": "string",
+                                "enum": ["nyc_soho", "sf_jackson_sq", "chi_west_loop", "mia_brickell"],
+                            }
+                        },
+                        "required": ["outlet_id"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "check_availability",
+                    "description": (
+                        "Check read-only table availability (does NOT book). Use for questions like "
+                        "'Is 12 PM available?' or 'Why can't you book 10 PM?'."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "outlet_id": {
+                                "type": "string",
+                                "enum": ["nyc_soho", "sf_jackson_sq", "chi_west_loop", "mia_brickell"],
+                            },
+                            "reservation_date": {
+                                "type": "string",
+                                "description": "ISO date YYYY-MM-DD",
+                            },
+                            "start_time": {
+                                "type": "string",
+                                "description": "24-hour HH:MM time as stated by guest",
+                            },
+                            "source_timezone": {
+                                "type": "string",
+                                "description": "Optional timezone stated by guest (e.g. EST, CST, PST)",
+                            },
+                            "party_size": {"type": "integer"},
+                            "prefer_pdr": {"type": "boolean"},
+                        },
+                        "required": ["outlet_id", "reservation_date", "start_time", "party_size"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "create_reservation",
+                    "description": (
+                        "Book a table ONLY when the guest explicitly asks to book/reserve/confirm. "
+                        "NEVER call for read-only questions like 'Did I make a reservation yet?'."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "outlet_id": {
+                                "type": "string",
+                                "enum": ["nyc_soho", "sf_jackson_sq", "chi_west_loop", "mia_brickell"],
+                            },
+                            "guest_name": {"type": "string"},
+                            "guest_contact": {"type": "string"},
+                            "reservation_date": {
+                                "type": "string",
+                                "description": "ISO date YYYY-MM-DD",
+                            },
+                            "start_time": {
+                                "type": "string",
+                                "description": "24-hour HH:MM time",
+                            },
+                            "source_timezone": {
+                                "type": "string",
+                                "description": "Optional timezone stated by guest (e.g. EST, CST, PST)",
+                            },
+                            "party_size": {"type": "integer"},
+                            "special_requests": {"type": "string"},
+                            "prefer_pdr": {"type": "boolean"},
+                        },
+                        "required": ["outlet_id", "reservation_date", "start_time", "party_size"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_reservation",
+                    "description": (
+                        "Look up an existing reservation. Use for 'For what date did you book?' "
+                        "or 'Did I make a reservation yet?'."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "confirmation_code": {"type": "string"},
+                            "outlet_id": {"type": "string"},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "modify_reservation",
+                    "description": "Reschedule or change party size on an existing confirmed reservation.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "confirmation_code": {"type": "string"},
+                            "new_date": {"type": "string"},
+                            "new_time": {"type": "string"},
+                            "new_party_size": {"type": "integer"},
+                            "special_requests": {"type": "string"},
+                        },
+                        "required": ["confirmation_code"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "cancel_reservation",
+                    "description": "Cancel an existing confirmed reservation.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"confirmation_code": {"type": "string"}},
+                        "required": ["confirmation_code"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "request_host_callback",
+                    "description": (
+                        "Log a human host callback request. If guest has not provided a phone number "
+                        "or email yet, leave guest_contact empty so the tool asks for it."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "outlet_id": {
+                                "type": "string",
+                                "enum": ["nyc_soho", "sf_jackson_sq", "chi_west_loop", "mia_brickell"],
+                            },
+                            "guest_name": {"type": "string"},
+                            "guest_contact": {"type": "string"},
+                            "reason": {"type": "string"},
+                        },
+                        "required": ["outlet_id", "reason"],
+                    },
+                },
+            },
+        ]
 
     @staticmethod
     def gemini_function_declarations() -> list[dict[str, Any]]:

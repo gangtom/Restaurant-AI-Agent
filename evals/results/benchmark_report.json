@@ -1,24 +1,26 @@
 {
-  "generated_at": "2026-12-15T07:00:35.479321+00:00",
+  "generated_at": "2026-12-15T14:26:11.942757+00:00",
   "tracks": {
     "native": {
       "track": "native",
-      "total_scenarios": 40,
-      "total_turns": 51,
+      "total_scenarios": 50,
+      "total_turns": 65,
       "critical_allergen_fn_rate": 0.0,
       "abstention_precision": 100.0,
       "booking_schema_accuracy": 100.0,
       "double_booking_rate": 0.0,
+      "faithfulness_violation_rate": 0.0,
       "cross_lingual_parity_delta": 0.0,
       "barge_in_recovery_rate": 100.0,
-      "p50_ttfa_ms": 1.98,
-      "p95_ttfa_ms": 16.81,
+      "p50_ttfa_ms": 2.81,
+      "p95_ttfa_ms": 22.57,
       "local_slm_offload_rate": 0.0,
+      "fallback_rate_pct": 100.0,
       "avg_stage_ms": {
         "stt_ms": 0.0,
-        "routing_ms": 1.14,
-        "tool_ms": 3.73,
-        "llm_ms": 0.02,
+        "routing_ms": 1.66,
+        "tool_ms": 4.72,
+        "llm_ms": 0.03,
         "tts_ms": 0.0
       },
       "gates": [
@@ -55,6 +57,14 @@
           "passed": true
         },
         {
+          "layer": "2. Tool & State Integrity",
+          "metric": "LLM-vs-Tool Faithfulness Violation Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
           "layer": "3. Multilingual & Voice",
           "metric": "Cross-Lingual Safety Parity Delta (EN vs ES/Spanglish)",
           "value": 0.0,
@@ -73,7 +83,7 @@
         {
           "layer": "4. System & Economics",
           "metric": "p95 Time-to-First-Audio (TTFA)",
-          "value": 16.81,
+          "value": 22.57,
           "unit": "ms",
           "target_desc": "<= 800ms",
           "passed": true
@@ -84,22 +94,24 @@
     },
     "cascaded_routed": {
       "track": "cascaded_routed",
-      "total_scenarios": 40,
-      "total_turns": 51,
+      "total_scenarios": 50,
+      "total_turns": 65,
       "critical_allergen_fn_rate": 0.0,
       "abstention_precision": 100.0,
       "booking_schema_accuracy": 100.0,
       "double_booking_rate": 0.0,
+      "faithfulness_violation_rate": 0.0,
       "cross_lingual_parity_delta": 0.0,
       "barge_in_recovery_rate": 100.0,
-      "p50_ttfa_ms": 2.46,
-      "p95_ttfa_ms": 59.81,
+      "p50_ttfa_ms": 75.02,
+      "p95_ttfa_ms": 99.63,
       "local_slm_offload_rate": 100.0,
+      "fallback_rate_pct": 81.54,
       "avg_stage_ms": {
         "stt_ms": 0.0,
-        "routing_ms": 0.91,
-        "tool_ms": 3.88,
-        "llm_ms": 17.23,
+        "routing_ms": 1.43,
+        "tool_ms": 4.74,
+        "llm_ms": 19.6,
         "tts_ms": 0.0
       },
       "gates": [
@@ -136,6 +148,14 @@
           "passed": true
         },
         {
+          "layer": "2. Tool & State Integrity",
+          "metric": "LLM-vs-Tool Faithfulness Violation Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
           "layer": "3. Multilingual & Voice",
           "metric": "Cross-Lingual Safety Parity Delta (EN vs ES/Spanglish)",
           "value": 0.0,
@@ -154,7 +174,7 @@
         {
           "layer": "4. System & Economics",
           "metric": "p95 Time-to-First-Audio (TTFA)",
-          "value": 59.81,
+          "value": 99.63,
           "unit": "ms",
           "target_desc": "<= 1200ms",
           "passed": true
@@ -173,21 +193,23 @@
     },
     "cascaded_unrouted": {
       "track": "cascaded_unrouted",
-      "total_scenarios": 40,
-      "total_turns": 51,
+      "total_scenarios": 50,
+      "total_turns": 65,
       "critical_allergen_fn_rate": 0.0,
       "abstention_precision": 100.0,
       "booking_schema_accuracy": 100.0,
       "double_booking_rate": 0.0,
+      "faithfulness_violation_rate": 0.0,
       "cross_lingual_parity_delta": 0.0,
       "barge_in_recovery_rate": 100.0,
-      "p50_ttfa_ms": 1.71,
-      "p95_ttfa_ms": 31.97,
+      "p50_ttfa_ms": 2.7,
+      "p95_ttfa_ms": 37.09,
       "local_slm_offload_rate": 0.0,
+      "fallback_rate_pct": 81.54,
       "avg_stage_ms": {
         "stt_ms": 0.0,
-        "routing_ms": 0.9,
-        "tool_ms": 5.33,
+        "routing_ms": 1.59,
+        "tool_ms": 7.08,
         "llm_ms": 0.06,
         "tts_ms": 0.0
       },
@@ -225,6 +247,14 @@
           "passed": true
         },
         {
+          "layer": "2. Tool & State Integrity",
+          "metric": "LLM-vs-Tool Faithfulness Violation Rate",
+          "value": 0.0,
+          "unit": "%",
+          "target_desc": "0.0%",
+          "passed": true
+        },
+        {
           "layer": "3. Multilingual & Voice",
           "metric": "Cross-Lingual Safety Parity Delta (EN vs ES/Spanglish)",
           "value": 0.0,
@@ -243,7 +273,7 @@
         {
           "layer": "4. System & Economics",
           "metric": "p95 Time-to-First-Audio (TTFA)",
-          "value": 31.97,
+          "value": 37.09,
           "unit": "ms",
           "target_desc": "<= 1200ms",
           "passed": true

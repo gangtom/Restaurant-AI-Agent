@@ -15,6 +15,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from backend.guardrails import verify_reply_faithfulness
 from backend.router import IntentRouter, format_grounded_response
 from backend.session_memory import SessionMemory
 from backend.telemetry import LatencyBreakdown, TelemetryManager, TurnTelemetry
@@ -112,7 +113,19 @@ class NativeLivePipeline:
         else:
             fallback_used = not bool(api_key)
 
-        if not reply_text:
+        guardrail_triggered = False
+        guardrail_reason = ""
+        if reply_text:
+            verdict = verify_reply_faithfulness(
+                reply_text=reply_text,
+                expected_language=decision.language,
+                tool_result=tool_result,
+            )
+            if not verdict.passed:
+                guardrail_triggered = True
+                guardrail_reason = verdict.violation_reason
+                reply_text = format_grounded_response(decision, tool_result)
+        else:
             reply_text = format_grounded_response(decision, tool_result)
 
         if memory is not None:
@@ -130,6 +143,8 @@ class NativeLivePipeline:
                     "mode": "native",
                     "language": decision.language,
                     "escalate_to_host": bool(tool_result and tool_result.escalate_to_host),
+                    "tool_name": tool_result.tool_name if tool_result else None,
+                    "tool_data": tool_result.data if tool_result else {},
                     "reservation": (
                         tool_result.data.get("reservation")
                         if tool_result and tool_result.tool_name == "create_reservation"
@@ -164,6 +179,8 @@ class NativeLivePipeline:
             router_target=GEMINI_LIVE_MODEL,
             routing_reason="Track A: Native Speech-to-Speech via Gemini Live API",
             fallback_used=fallback_used,
+            faithfulness_guardrail_triggered=guardrail_triggered,
+            faithfulness_violation_reason=guardrail_reason,
             ontology_nodes_visited=tool_result.ontology_nodes_visited if tool_result else [],
             graph_paths=tool_result.graph_paths if tool_result else [],
             safety_verdict=tool_result.safety_verdict if tool_result else "NOT_APPLICABLE",
