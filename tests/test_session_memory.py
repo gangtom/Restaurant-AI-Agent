@@ -115,3 +115,53 @@ def test_multiturn_booking_memory_confirm_modify_cancel(tmp_path: Path) -> None:
         )
         assistant_t4 = next(e for e in t4 if e["type"] == "assistant_text")
         assert "cancelled" in assistant_t4["text"].lower()
+
+
+def test_booking_lookup_and_why_not_10pm_do_not_create_duplicate(tmp_path: Path) -> None:
+    db_path = tmp_path / "mem_lookup.db"
+    tel_path = tmp_path / "tel.jsonl"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+    client = TestClient(create_app(db_path=db_path, telemetry_path=tel_path))
+
+    with client.websocket_connect("/ws/concierge") as ws:
+        ws.receive_json()  # session_ready
+
+        # Turn 1: Create initial booking
+        t1 = _send_and_collect(
+            ws,
+            {
+                "type": "user_text",
+                "outlet_id": "chi_west_loop",
+                "text": "Book a table for 2 people at 7:30 PM tomorrow in Chicago.",
+            },
+        )
+        a1 = next(e for e in t1 if e["type"] == "assistant_text")
+        code = a1["reservation"]["confirmation_code"]
+
+        # Turn 2: Ask "For what date did you book?" -> MUST lookup, NOT create a second reservation
+        t2 = _send_and_collect(
+            ws,
+            {
+                "type": "user_text",
+                "outlet_id": "chi_west_loop",
+                "text": "For what date did you book?",
+            },
+        )
+        assert t2[-1]["payload"]["intent"] == "booking_lookup"
+        a2 = next(e for e in t2 if e["type"] == "assistant_text")
+        assert a2["reservation"] is None
+        assert code in a2["text"]
+
+        # Turn 3: Ask "Why can't you book for 10 PM?" -> MUST explain seating hours (17:00-21:30)
+        t3 = _send_and_collect(
+            ws,
+            {
+                "type": "user_text",
+                "outlet_id": "chi_west_loop",
+                "text": "Why can't you book for 10 PM?",
+            },
+        )
+        assert t3[-1]["payload"]["intent"] == "booking_check"
+        a3 = next(e for e in t3 if e["type"] == "assistant_text")
+        assert "21:30" in a3["text"] or "outside seating hours" in a3["text"].lower()
+

@@ -516,10 +516,43 @@ class IntentRouter:
                 or bool(pending.get("prefer_pdr", False))
             )
 
+            is_lookup_question = any(
+                phrase in cleaned
+                for phrase in (
+                    "what date did",
+                    "for what date",
+                    "what time did",
+                    "when is my",
+                    "what is my reservation",
+                    "what is my confirmation",
+                    "check my reservation",
+                    "para que fecha",
+                    "a que hora",
+                )
+            )
+            is_why_question = any(
+                phrase in cleaned
+                for phrase in ("why can't", "why cant", "why couldn't", "why couldnt", "why not", "por que no")
+            )
+
             if ("cancel" in cleaned or "cancelar" in cleaned) and resolved_code:
                 tool_name = "cancel_reservation"
                 tool_args = {"confirmation_code": resolved_code, "outlet_id": outlet_id}
                 intent = "booking_cancel"
+            elif is_lookup_question and resolved_code:
+                tool_name = "get_reservation"
+                tool_args = {"confirmation_code": resolved_code, "outlet_id": outlet_id}
+                intent = "booking_lookup"
+            elif is_why_question:
+                tool_name = "check_availability"
+                tool_args = {
+                    "outlet_id": outlet_id,
+                    "reservation_date": req_date,
+                    "start_time": req_time,
+                    "party_size": req_party,
+                    "prefer_pdr": req_pdr,
+                }
+                intent = "booking_check"
             elif (
                 any(w in cleaned for w in ("modify", "reschedule", "move", "change", "cambiar"))
                 and resolved_code
@@ -745,6 +778,21 @@ def format_grounded_response(
             )
         )
 
+    if tool_result.tool_name == "get_reservation":
+        if "error" in data:
+            return data["error"]
+        return (
+            f"Su reservación **{data['confirmation_code']}** es para {data['party_size']} personas "
+            f"el {data['reservation_date']} de {data['start_time']} a {data['end_time']} "
+            f"(mesa {data.get('table_code', '')}, estado: {data['status']})."
+            if is_es
+            else (
+                f"Your reservation **{data['confirmation_code']}** is for {data['party_size']} guests "
+                f"on {data['reservation_date']} from {data['start_time']} to {data['end_time']} "
+                f"(Table {data.get('table_code', '')}, status: {data['status']})."
+            )
+        )
+
     return data.get("message", json.dumps(data))
 
 
@@ -767,33 +815,46 @@ async def synthesize_with_routed_model(
         reply = format_grounded_response(decision, tool_result)
         return reply, round((time.perf_counter() - t0) * 1000.0, 2), False
 
-    system_prompt = (
-        "You are the Mercer & Vine Hospitality Voice Concierge. Respond warmly, concisely "
-        "(2-3 sentences max), matching the guest's language (English, Spanish, or Spanglish). "
-        "Maintain continuity with CONVERSATION_HISTORY. "
-        "ONLY state facts present in the verified TOOL_RESULT JSON. Never invent dishes, prices, "
-        "allergen safety claims, or confirmation codes."
-    )
-    history_block = memory.format_history() if memory else ""
-    history_section = f"\n\nCONVERSATION_HISTORY:\n{history_block}" if history_block else ""
-    tool_json = json.dumps(tool_result.data if tool_result else {}, ensure_ascii=False)
-    prompt = (
-        f"{system_prompt}{history_section}\n\n"
-        f"GUEST ({decision.language}): {user_text}\n"
-        f"TOOL_RESULT: {tool_json}\n"
-        f"CONCIERGE:"
-    )
+    if decision.language == "es":
+        lang_instruction = "Responde ÚNICAMENTE en español. No uses inglés."
+    elif decision.language == "spanglish":
+        lang_instruction = "Respond naturally in warm English/Spanish (Spanglish) matching the guest."
+    else:
+        lang_instruction = "Respond ONLY in English."
 
-    # Route 1: Local Ollama SLM
+    system_prompt = (
+        "You are the Mercer & Vine Hospitality Voice Concierge. "
+        f"{lang_instruction} "
+        "Reply warmly in 1-2 concise sentences. "
+        "State ONLY verified facts, times, dates, confirmation codes, and error reasons from TOOL_RESULT. "
+        "Never invent excuses (such as outdoor space), dishes, prices, or times not in TOOL_RESULT. "
+        "Output ONLY the spoken concierge reply with no speaker prefixes."
+    )
+    tool_json = json.dumps(tool_result.data if tool_result else {}, ensure_ascii=False)
+    user_payload = f"Guest message: {user_text}\nTOOL_RESULT: {tool_json}"
+
+    # Route 1: Local Ollama SLM via structured /api/chat (prevents prompt-echo & language drift)
     if decision.router_target == "ollama_slm":
         try:
-            async with httpx.AsyncClient(timeout=2.5) as client:
+            chat_messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+            if memory:
+                for entry in memory.history[-6:]:
+                    role = "user" if entry["role"] == "guest" else "assistant"
+                    chat_messages.append({"role": role, "content": entry["text"]})
+            chat_messages.append({"role": "user", "content": user_payload})
+
+            async with httpx.AsyncClient(timeout=4.0) as client:
                 resp = await client.post(
-                    f"{OLLAMA_BASE_URL}/api/generate",
-                    json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False},
+                    f"{OLLAMA_BASE_URL}/api/chat",
+                    json={
+                        "model": OLLAMA_MODEL,
+                        "messages": chat_messages,
+                        "stream": False,
+                        "options": {"temperature": 0.1},
+                    },
                 )
                 if resp.status_code == 200:
-                    text = resp.json().get("response", "").strip()
+                    text = resp.json().get("message", {}).get("content", "").strip()
                     if text:
                         return text, round((time.perf_counter() - t0) * 1000.0, 2), False
         except (httpx.HTTPError, OSError, ValueError) as exc:
@@ -804,10 +865,14 @@ async def synthesize_with_routed_model(
         try:
             from google import genai
 
+            history_block = memory.format_history() if memory else ""
+            history_section = f"\n\nCONVERSATION_HISTORY:\n{history_block}" if history_block else ""
+            flash_prompt = f"{system_prompt}{history_section}\n\n{user_payload}"
+
             client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
             response = await client.aio.models.generate_content(
                 model=GEMINI_FLASH_MODEL,
-                contents=prompt,
+                contents=flash_prompt,
             )
             text = (response.text or "").strip()
             if text:
