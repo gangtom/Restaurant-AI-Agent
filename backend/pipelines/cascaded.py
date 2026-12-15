@@ -12,6 +12,7 @@ Pipeline stages:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import shutil
 import subprocess
@@ -29,6 +30,60 @@ from backend.router import (
 from backend.session_memory import SessionMemory
 from backend.telemetry import LatencyBreakdown, TelemetryManager, TurnTelemetry
 from backend.tools import ConciergeTools
+
+
+def _decode_audio_to_16k_float32(file_path: str) -> Any:
+    """Decode WebM/MP4/WAV/OGG to 16 kHz mono float32 numpy array.
+
+    Bypasses faster_whisper.audio.decode_audio(), which passes the deprecated
+    `metadata_errors="ignore"` kwarg removed in PyAV 17+.
+    """
+    import numpy as np
+
+    try:
+        import av
+
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+        chunks: list[Any] = []
+        with av.open(file_path, mode="r") as container:
+            audio_streams = [s for s in container.streams if s.type == "audio"]
+            if not audio_streams:
+                return np.zeros(0, dtype=np.float32)
+            for frame in container.decode(audio_streams[0]):
+                for resampled in resampler.resample(frame):
+                    chunks.append(resampled.to_ndarray().reshape(-1))
+            for resampled in resampler.resample(None):
+                chunks.append(resampled.to_ndarray().reshape(-1))
+        if not chunks:
+            return np.zeros(0, dtype=np.float32)
+        pcm16 = np.concatenate(chunks)
+        return pcm16.astype(np.float32) / 32768.0
+    except Exception:
+        # Fallback to system ffmpeg if PyAV fails on a container variant
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if not ffmpeg_bin:
+            raise
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-nostdin",
+                "-i",
+                file_path,
+                "-f",
+                "s16le",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        if not proc.stdout:
+            return np.zeros(0, dtype=np.float32)
+        pcm16 = np.frombuffer(proc.stdout, dtype=np.int16)
+        return pcm16.astype(np.float32) / 32768.0
 
 
 class LocalSTTAdapter:
@@ -73,7 +128,10 @@ class LocalSTTAdapter:
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmp:
             tmp.write(raw)
             tmp.flush()
-            segments, _ = self._model.transcribe(tmp.name, vad_filter=True)
+            audio_np = _decode_audio_to_16k_float32(tmp.name)
+            if len(audio_np) == 0:
+                return "", round((time.perf_counter() - t0) * 1000.0, 2)
+            segments, _ = self._model.transcribe(audio_np, vad_filter=True)
             text = " ".join(seg.text.strip() for seg in segments).strip()
         return text, round((time.perf_counter() - t0) * 1000.0, 2)
 
@@ -162,7 +220,9 @@ class CascadedPipeline:
                 await ws_sender(
                     {"type": "ambient_status", "status": "Transcribing via Faster-Whisper (EN / ES auto-detect)..."}
                 )
-            transcript, stt_ms = self.stt.transcribe(audio_b64, mime_type=audio_mime_type)
+            transcript, stt_ms = await asyncio.to_thread(
+                self.stt.transcribe, audio_b64, audio_mime_type
+            )
             if not transcript:
                 empty_reply = "I didn't quite catch that — could you please repeat your request?"
                 total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
