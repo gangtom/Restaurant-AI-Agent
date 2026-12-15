@@ -923,6 +923,57 @@ class SynthesisResult:
     guardrail_reason: str = ""
 
 
+KNOWN_TOOL_NAMES = frozenset(
+    {
+        "check_dish_safety",
+        "find_safe_dishes",
+        "check_availability",
+        "create_reservation",
+        "get_reservation",
+        "modify_reservation",
+        "cancel_reservation",
+        "get_outlet_policy",
+        "request_host_callback",
+    }
+)
+
+
+def _looks_like_tool_json(text: str) -> bool:
+    stripped = text.strip()
+    if stripped.startswith(("{", "```")):
+        return True
+    lower = stripped.lower()
+    return any(
+        marker in lower
+        for marker in ('"name":', '"parameters"', '"parameters{', '"arguments"', '"outlet_id"')
+    )
+
+
+def _salvage_leaked_tool_call(text: str, outlet_id: str) -> tuple[str, dict[str, Any]] | None:
+    """Repair and parse a malformed tool-call JSON leaked into Ollama message.content.
+
+    Small SLMs occasionally drop a quote/colon (e.g. `"parameters{` instead of `"parameters":{`),
+    causing Ollama's server-side tool parser to fall back to plain content.
+    """
+    cleaned = text.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
+    # Repair common missing quote+colon typo: "parameters{ -> "parameters":{
+    repaired = re.sub(r'"(parameters|arguments)\s*\{', r'"\1":{', cleaned)
+    repaired = re.sub(r'"(parameters|arguments)"\s*\{', r'"\1":{', repaired)
+    try:
+        parsed = json.loads(repaired)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    name = str(parsed.get("name", "")).strip()
+    args = parsed.get("arguments") or parsed.get("parameters") or {}
+    if name in KNOWN_TOOL_NAMES and isinstance(args, dict):
+        args.setdefault("outlet_id", outlet_id)
+        return name, args
+    return None
+
+
 async def try_ollama_native_tool_call(
     user_text: str,
     outlet_id: str,
@@ -934,9 +985,9 @@ async def try_ollama_native_tool_call(
     """Attempt native Ollama /api/chat tool-calling for natural dates, negations, and intent.
 
     Returns:
-      - (tool_name, tool_args) if Ollama calls a tool
+      - (tool_name, tool_args) if Ollama calls a tool (or leaks a repairable tool-call JSON)
       - ("__direct_reply__", {"text": ...}) if Ollama answers a greeting/small-talk directly
-      - None if Ollama is unavailable
+      - None if Ollama is unavailable or leaked unparseable JSON
     """
     today = date.today()
     calendar_map = ", ".join(
@@ -971,6 +1022,7 @@ async def try_ollama_native_tool_call(
         "WHEN NOT TO CALL A TOOL: For casual greetings ('Hello, how are you?'), small talk, "
         "thank-yous, or conversational/meta questions ('What did I just ask?'), do NOT call any tool — "
         f"reply warmly and naturally in 1-2 concise sentences. {lang_rule} "
+        "NEVER output raw JSON or tool syntax in plain text. "
         "When calling a tool: use the 7-day calendar map for exact YYYY-MM-DD dates and 24-hour HH:MM times; "
         "do NOT invent missing dates, times, party sizes, or phone numbers (omit or pass null); "
         "respect negations ('not at 17:30' means do NOT pass 17:30); "
@@ -1012,6 +1064,12 @@ async def try_ollama_native_tool_call(
                     return name, raw_args
             direct_content = str(msg.get("content", "")).strip()
             if direct_content:
+                if _looks_like_tool_json(direct_content):
+                    salvaged = _salvage_leaked_tool_call(direct_content, outlet_id=outlet_id)
+                    if salvaged is not None:
+                        return salvaged
+                    logger.warning("Discarding unparseable leaked tool JSON from Ollama: %s", direct_content[:120])
+                    return None
                 return "__direct_reply__", {"text": direct_content}
     except (httpx.HTTPError, OSError, ValueError) as exc:
         logger.debug("Ollama native tool-calling unavailable (%s); using deterministic fallback.", exc)

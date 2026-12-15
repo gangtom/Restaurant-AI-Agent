@@ -64,6 +64,16 @@ def verify_reply_faithfulness(
 ) -> GuardrailVerdict:
     """Deterministically audit an LLM reply against TOOL_RESULT and language lock."""
     lower = reply_text.lower()
+    stripped = reply_text.strip()
+
+    # 0. Never allow raw JSON or leaked tool-call syntax to reach the guest
+    if stripped.startswith("{") or any(
+        tok in lower for tok in ('"outlet_id"', '"parameters{', '"parameters":', '"tool_calls"')
+    ):
+        return GuardrailVerdict(
+            passed=False,
+            violation_reason="Raw JSON / leaked tool-call syntax in reply",
+        )
 
     # 1. Forbidden fabricated domain entities / prompt-echo leakage
     for phrase in FORBIDDEN_HALLUCINATION_PHRASES:

@@ -179,3 +179,35 @@ def test_tools_execute_handles_json_null_llm_arguments(tmp_path: Path) -> None:
     assert res.data["success"] is True
     assert res.data["reservation"]["party_size"] == 2
 
+
+def test_malformed_leaked_tool_json_is_salvaged_never_shown_to_guest() -> None:
+    leaked = (
+        '{"name":"check_availability","parameters{"outlet_id":"nyc_soho",'
+        '"reservation_date":"2026-12-18","start_time":"18:00","party_size":7,"source_timezone":"PST"}}'
+    )
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"message": {"content": leaked}}
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value.post.return_value = mock_resp
+
+    with patch("backend.router.httpx.AsyncClient", return_value=mock_client):
+        result = asyncio.run(
+            try_ollama_native_tool_call(
+                user_text="I am talking PST not EST",
+                outlet_id="nyc_soho",
+                outlet_tz="America/New_York",
+            )
+        )
+
+    assert result is not None
+    tool_name, tool_args = result
+    assert tool_name == "check_availability"
+    assert tool_args["party_size"] == 7
+    assert tool_args["source_timezone"] == "PST"
+
+    # Guardrail also blocks raw JSON if it ever reaches synthesis
+    v = verify_reply_faithfulness(leaked, expected_language="en", tool_result=None)
+    assert v.passed is False
+
+
