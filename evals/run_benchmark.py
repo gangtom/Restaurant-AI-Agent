@@ -29,7 +29,7 @@ from evals.offline_swarm import (
     evaluate_track,
 )
 
-DEFAULT_REPORT_DIR = Path(__file__).resolve().parent / "reports"
+DEFAULT_REPORT_DIR = Path(__file__).resolve().parent / "results"
 TRACKS: tuple[BenchmarkTrack, ...] = ("native", "cascaded_routed", "cascaded_unrouted")
 
 
@@ -80,12 +80,16 @@ def run_benchmark(
     scenarios_path: Path | str = DEFAULT_SCENARIOS_PATH,
     report_dir: Path | str = DEFAULT_REPORT_DIR,
 ) -> dict[BenchmarkTrack, SwarmBenchmarkResult]:
-    results: dict[BenchmarkTrack, SwarmBenchmarkResult] = {}
-    for track in TRACKS:
-        results[track] = evaluate_track(track=track, scenarios_path=scenarios_path)
-
     out_dir = Path(report_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    results: dict[BenchmarkTrack, SwarmBenchmarkResult] = {}
+    for track in TRACKS:
+        results[track] = evaluate_track(
+            track=track,
+            scenarios_path=scenarios_path,
+            raw_jsonl_path=out_dir / f"{track}.jsonl",
+        )
 
     json_payload = {
         "generated_at": datetime.now(UTC).isoformat(),

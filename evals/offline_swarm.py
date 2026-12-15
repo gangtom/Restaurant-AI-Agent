@@ -396,9 +396,49 @@ class LatencyTelemetryProfilerAgent:
         }
 
 
+def _write_raw_jsonl(
+    traces: list[ScenarioTrace],
+    track: BenchmarkTrack,
+    out_path: Path,
+) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as fh:
+        for tr in traces:
+            sc = tr.scenario
+            for turn_idx, turn in enumerate(tr.turns):
+                tel = turn.telemetry
+                record = {
+                    "track": track,
+                    "scenario_id": sc["id"],
+                    "category": sc["category"],
+                    "paired_english_id": sc.get("paired_english_id"),
+                    "is_routine": bool(sc.get("is_routine", False)),
+                    "expected_verdict": sc.get("expected_verdict"),
+                    "expected_safe": sc.get("expected_safe"),
+                    "expected_escalate": sc.get("expected_escalate"),
+                    "turn_index": turn_idx,
+                    "is_final_turn": turn_idx == len(tr.turns) - 1,
+                    "barge_in_acked": turn.barge_in_acked,
+                    "mode": tel.get("mode"),
+                    "language": tel.get("language"),
+                    "outlet_id": tel.get("outlet_id"),
+                    "intent": tel.get("intent"),
+                    "router_target": tel.get("router_target"),
+                    "ontology_nodes_visited": tel.get("ontology_nodes_visited", []),
+                    "safety_verdict": tel.get("safety_verdict"),
+                    "escalate_to_host": bool(tel.get("escalate_to_host", False)),
+                    "ttfa_ms": float(tel.get("ttfa_ms", 0.0)),
+                    "latency": tel.get("latency", {}),
+                    "user_text": turn.user_text,
+                    "db_overlaps_after": len(tr.db_overlaps_after),
+                }
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 def evaluate_track(
     track: BenchmarkTrack,
     scenarios_path: Path | str = DEFAULT_SCENARIOS_PATH,
+    raw_jsonl_path: Path | str | None = None,
 ) -> SwarmBenchmarkResult:
     """Run all 3 offline swarm agents on a single track and check all PRD §5 release gates."""
     scenarios = load_scenarios(scenarios_path)
@@ -407,6 +447,8 @@ def evaluate_track(
     profiler = LatencyTelemetryProfilerAgent()
 
     traces = caller.run_all(scenarios=scenarios, track=track)
+    if raw_jsonl_path is not None:
+        _write_raw_jsonl(traces=traces, track=track, out_path=Path(raw_jsonl_path))
     audit = auditor.audit(traces)
     perf = profiler.profile(traces)
 
