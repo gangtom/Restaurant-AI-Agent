@@ -19,6 +19,8 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+load_dotenv()
+
 from backend.booking_engine import DEFAULT_DB_PATH
 from backend.ontology_engine import normalize_outlet_id
 from backend.pipelines.cascaded import CascadedPipeline
@@ -26,8 +28,6 @@ from backend.pipelines.native_live import NativeLivePipeline
 from backend.session_memory import SessionMemory
 from backend.telemetry import DEFAULT_TELEMETRY_PATH, TelemetryManager
 from backend.tools import ConciergeTools
-
-load_dotenv()
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 

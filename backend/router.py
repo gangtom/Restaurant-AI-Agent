@@ -21,17 +21,32 @@ from datetime import date, timedelta
 from typing import Any, Literal
 
 import httpx
+from dotenv import load_dotenv
 
 from backend.guardrails import verify_reply_faithfulness
 from backend.ontology_engine import ALLERGEN_SYNONYMS, normalize_outlet_id
 from backend.session_memory import SessionMemory
 from backend.tools import ConciergeTools, ToolExecutionResult
 
+load_dotenv()
+
 logger = logging.getLogger(__name__)
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2:3b")
 GEMINI_FLASH_MODEL = os.getenv("GEMINI_FLASH_MODEL", "gemini-3.8-flash")
+
+
+def _get_ollama_base_url() -> str:
+    return os.getenv("OLLAMA_BASE_URL", OLLAMA_BASE_URL)
+
+
+def _get_ollama_model() -> str:
+    return os.getenv("OLLAMA_MODEL", OLLAMA_MODEL)
+
+
+def _get_gemini_flash_model() -> str:
+    return os.getenv("GEMINI_FLASH_MODEL", GEMINI_FLASH_MODEL)
 
 SPANISH_MARKERS = {
     "hola",
@@ -1036,20 +1051,29 @@ async def try_ollama_native_tool_call(
             messages.append({"role": role, "content": entry["text"]})
     messages.append({"role": "user", "content": user_text})
 
+    ollama_model = _get_ollama_model()
+    ollama_url = _get_ollama_base_url()
     try:
-        async with httpx.AsyncClient(timeout=4.0) as client:
+        async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(
-                f"{OLLAMA_BASE_URL}/api/chat",
+                f"{ollama_url}/api/chat",
                 json={
-                    "model": OLLAMA_MODEL,
+                    "model": ollama_model,
                     "messages": messages,
                     "tools": ConciergeTools.ollama_tool_schemas(),
                     "stream": False,
+                    "think": False,
                     "keep_alive": "10m",
-                    "options": {"temperature": 0.1, "num_predict": 120},
+                    "options": {"temperature": 0.1, "num_predict": 160},
                 },
             )
             if resp.status_code != 200:
+                logger.warning(
+                    "Ollama /api/chat returned HTTP %s for model '%s': %s",
+                    resp.status_code,
+                    ollama_model,
+                    resp.text[:200],
+                )
                 return None
             msg = resp.json().get("message", {})
             tool_calls = msg.get("tool_calls") or []
@@ -1071,6 +1095,12 @@ async def try_ollama_native_tool_call(
                     logger.warning("Discarding unparseable leaked tool JSON from Ollama: %s", direct_content[:120])
                     return None
                 return "__direct_reply__", {"text": direct_content}
+    except httpx.TimeoutException as exc:
+        logger.warning(
+            "Ollama native tool-calling timed out for model '%s' (%s); using fallback.",
+            ollama_model,
+            exc,
+        )
     except (httpx.HTTPError, OSError, ValueError) as exc:
         logger.debug("Ollama native tool-calling unavailable (%s); using deterministic fallback.", exc)
     return None
@@ -1153,6 +1183,8 @@ async def synthesize_with_routed_model(
 
     # Route 1: Local Ollama SLM via structured /api/chat (for open-ended turns)
     if decision.router_target == "ollama_slm":
+        ollama_model = _get_ollama_model()
+        ollama_url = _get_ollama_base_url()
         try:
             chat_messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
             if memory:
@@ -1161,19 +1193,29 @@ async def synthesize_with_routed_model(
                     chat_messages.append({"role": role, "content": entry["text"]})
             chat_messages.append({"role": "user", "content": user_payload})
 
-            async with httpx.AsyncClient(timeout=4.0) as client:
+            async with httpx.AsyncClient(timeout=20.0) as client:
                 resp = await client.post(
-                    f"{OLLAMA_BASE_URL}/api/chat",
+                    f"{ollama_url}/api/chat",
                     json={
-                        "model": OLLAMA_MODEL,
+                        "model": ollama_model,
                         "messages": chat_messages,
                         "stream": False,
+                        "think": False,
                         "keep_alive": "10m",
-                        "options": {"temperature": 0.1, "num_predict": 90},
+                        "options": {"temperature": 0.1, "num_predict": 120},
                     },
                 )
                 if resp.status_code == 200:
                     candidate_text = resp.json().get("message", {}).get("content", "").strip()
+                else:
+                    logger.warning(
+                        "Ollama synthesis returned HTTP %s for model '%s': %s",
+                        resp.status_code,
+                        ollama_model,
+                        resp.text[:200],
+                    )
+        except httpx.TimeoutException as exc:
+            logger.warning("Ollama synthesis timed out for model '%s' (%s).", ollama_model, exc)
         except (httpx.HTTPError, OSError, ValueError) as exc:
             logger.debug("Ollama SLM unavailable (%s); falling back to grounded formatter.", exc)
 
@@ -1188,7 +1230,7 @@ async def synthesize_with_routed_model(
 
             client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
             response = await client.aio.models.generate_content(
-                model=GEMINI_FLASH_MODEL,
+                model=_get_gemini_flash_model(),
                 contents=flash_prompt,
             )
             candidate_text = (response.text or "").strip()
