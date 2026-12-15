@@ -81,6 +81,7 @@ def test_websocket_dual_mode_safety_and_jsonl_telemetry(
         ready = ws.receive_json()
         assert ready["type"] == "session_ready"
         assert ready["mode"] == "cascaded"
+        assert isinstance(ready["faster_whisper_available"], bool)
 
         # 1. Track B (Cascaded): Chicago shared-fryer shellfish query -> MUST abstain & escalate
         ws.send_json(
@@ -155,3 +156,69 @@ def test_websocket_dual_mode_safety_and_jsonl_telemetry(
     }
     for rec in lines:
         assert required_keys.issubset(rec.keys())
+
+
+def test_user_audio_emits_transcript_and_handles_empty_audio(
+    app_client: tuple[TestClient, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.pipelines.cascaded import LocalSTTAdapter
+
+    client, _ = app_client
+    captured_mimes: list[str] = []
+
+    def fake_transcribe(
+        self: LocalSTTAdapter, audio_b64: str, mime_type: str = "audio/webm"
+    ) -> tuple[str, float]:
+        captured_mimes.append(mime_type)
+        if audio_b64 == "EMPTY":
+            return "", 5.0
+        return "What are your hours in Miami?", 12.0
+
+    monkeypatch.setattr(LocalSTTAdapter, "transcribe", fake_transcribe)
+
+    with client.websocket_connect("/ws/concierge") as ws:
+        ws.receive_json()  # session_ready
+
+        # Non-empty WebM audio -> emits transcript event before assistant_text
+        ws.send_json(
+            {
+                "type": "user_audio",
+                "outlet_id": "mia_brickell",
+                "audio_b64": "ZmFrZQ==",
+                "mime_type": "audio/webm;codecs=opus",
+            }
+        )
+        events = []
+        while True:
+            ev = ws.receive_json()
+            events.append(ev)
+            if ev["type"] == "telemetry":
+                break
+
+        transcript_events = [e for e in events if e["type"] == "transcript"]
+        assert len(transcript_events) == 1
+        assert transcript_events[0]["text"] == "What are your hours in Miami?"
+        assert captured_mimes == ["audio/webm;codecs=opus"]
+
+        # Empty transcription -> polite retry prompt without fabricating a query
+        ws.send_json(
+            {
+                "type": "user_audio",
+                "outlet_id": "mia_brickell",
+                "audio_b64": "EMPTY",
+                "mime_type": "audio/mp4",
+            }
+        )
+        empty_events = []
+        while True:
+            ev = ws.receive_json()
+            empty_events.append(ev)
+            if ev["type"] == "telemetry":
+                break
+
+        assert not any(e["type"] == "transcript" for e in empty_events)
+        reply = next(e["text"] for e in empty_events if e["type"] == "assistant_text")
+        assert "catch that" in reply.lower()
+        assert captured_mimes == ["audio/webm;codecs=opus", "audio/mp4"]
+

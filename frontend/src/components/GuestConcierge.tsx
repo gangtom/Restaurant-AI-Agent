@@ -19,7 +19,9 @@ interface GuestConciergeProps {
   ambientStatus: string;
   isProcessing: boolean;
   isSpeaking: boolean;
+  fasterWhisperAvailable: boolean;
   onSendText: (text: string) => void;
+  onSendAudio: (audioB64: string, mimeType: string) => void;
   onBargeIn: () => void;
 }
 
@@ -66,13 +68,19 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
   ambientStatus,
   isProcessing,
   isSpeaking,
+  fasterWhisperAvailable,
   onSendText,
+  onSendAudio,
   onBargeIn,
 }) => {
   const [input, setInput] = useState("");
   const [isListening, setIsListening] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState("");
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const vadRafRef = useRef<number | null>(null);
   const silenceTimerRef = useRef<number | null>(null);
   const accumulatedTranscriptRef = useRef<string>("");
   const hasSentRef = useRef<boolean>(false);
@@ -85,6 +93,24 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
     if (silenceTimerRef.current !== null) {
       window.clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
+    }
+  };
+
+  const stopMediaCapture = () => {
+    if (vadRafRef.current !== null) {
+      window.cancelAnimationFrame(vadRafRef.current);
+      vadRafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close();
+      audioCtxRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
     }
   };
 
@@ -107,11 +133,106 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
     setInput("");
   };
 
+  const startFasterWhisperRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "audio/mp4";
+
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks: Blob[] = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        setIsListening(false);
+        setLiveTranscript("");
+        const blob = new Blob(chunks, { type: mimeType });
+        if (blob.size < 1000) return;
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const dataUrl = String(reader.result || "");
+          const base64 = dataUrl.split(",")[1] || "";
+          if (base64) {
+            onSendAudio(base64, mimeType);
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      // Web Audio RMS silence detector (auto-stop 1.5s after guest finishes speaking)
+      const audioCtx = new AudioContext();
+      audioCtxRef.current = audioCtx;
+      const source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+      const dataArray = new Uint8Array(analyser.fftSize);
+
+      let heardSpeech = false;
+      let silenceStartedAt: number | null = null;
+      const SPEECH_RMS_THRESHOLD = 0.018;
+
+      const monitorVolume = () => {
+        if (!mediaRecorderRef.current || mediaRecorderRef.current.state !== "recording") {
+          return;
+        }
+        analyser.getByteTimeDomainData(dataArray);
+        let sumSq = 0;
+        for (let i = 0; i < dataArray.length; i++) {
+          const norm = (dataArray[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / dataArray.length);
+        const now = performance.now();
+
+        if (rms > SPEECH_RMS_THRESHOLD) {
+          heardSpeech = true;
+          silenceStartedAt = null;
+        } else if (heardSpeech) {
+          if (silenceStartedAt === null) {
+            silenceStartedAt = now;
+          } else if (now - silenceStartedAt >= SILENCE_TIMEOUT_MS) {
+            stopMediaCapture();
+            return;
+          }
+        }
+        vadRafRef.current = window.requestAnimationFrame(monitorVolume);
+      };
+
+      mediaRecorderRef.current = recorder;
+      setIsListening(true);
+      setLiveTranscript("Recording for Faster-Whisper (auto-detects EN / ES / Spanglish)…");
+      recorder.start();
+      vadRafRef.current = window.requestAnimationFrame(monitorVolume);
+    } catch {
+      setIsListening(false);
+    }
+  };
+
   const toggleMicrophone = () => {
     if (isSpeaking || isProcessing) {
       onBargeIn();
     }
 
+    // Primary Path: Stream raw audio to backend Faster-Whisper (true EN/ES/Spanglish auto-detect)
+    if (fasterWhisperAvailable && typeof MediaRecorder !== "undefined") {
+      if (isListening) {
+        stopMediaCapture();
+        return;
+      }
+      void startFasterWhisperRecording();
+      return;
+    }
+
+    // Fallback Path: Browser Web Speech API (default en-US; never force es-US on Miami)
     const SpeechRecognitionCtor =
       (window as unknown as Record<string, unknown>).SpeechRecognition ||
       (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
@@ -121,7 +242,6 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
     }
 
     if (isListening && recognitionRef.current) {
-      // Manual stop: immediately send whatever the guest has spoken so far
       recognitionRef.current.stop();
       finalizeAndSendTranscript();
       return;
@@ -140,7 +260,7 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
       start: () => void;
       stop: () => void;
     })();
-    recognition.lang = selectedOutletId === "mia_brickell" ? "es-US" : "en-US";
+    recognition.lang = "en-US";
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
@@ -161,7 +281,6 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
       accumulatedTranscriptRef.current = trimmed;
       setLiveTranscript(trimmed);
 
-      // Wait for 1.5s of silence after the last spoken word before sending
       clearSilenceTimer();
       silenceTimerRef.current = window.setTimeout(() => {
         recognition.stop();
@@ -177,7 +296,6 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
     };
 
     recognition.onend = () => {
-      // If recognition ends naturally (e.g. browser auto-stop), flush once
       if (!hasSentRef.current && accumulatedTranscriptRef.current.trim()) {
         finalizeAndSendTranscript();
       } else {

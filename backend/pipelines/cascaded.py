@@ -50,7 +50,7 @@ class LocalSTTAdapter:
                 self._available = False
         return self._available
 
-    def transcribe(self, audio_b64: str) -> tuple[str, float]:
+    def transcribe(self, audio_b64: str, mime_type: str = "audio/webm") -> tuple[str, float]:
         t0 = time.perf_counter()
         if not self.is_available:
             return "", round((time.perf_counter() - t0) * 1000.0, 2)
@@ -60,8 +60,17 @@ class LocalSTTAdapter:
         if self._model is None:
             self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
 
+        suffix = ".webm"
+        lower_mime = mime_type.lower()
+        if "wav" in lower_mime:
+            suffix = ".wav"
+        elif "mp4" in lower_mime or "m4a" in lower_mime:
+            suffix = ".mp4"
+        elif "ogg" in lower_mime:
+            suffix = ".ogg"
+
         raw = base64.b64decode(audio_b64)
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=True) as tmp:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmp:
             tmp.write(raw)
             tmp.flush()
             segments, _ = self._model.transcribe(tmp.name, vad_filter=True)
@@ -139,22 +148,57 @@ class CascadedPipeline:
         outlet_id: str,
         user_text: str | None = None,
         audio_b64: str | None = None,
+        audio_mime_type: str = "audio/webm",
         ws_sender: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
         memory: SessionMemory | None = None,
     ) -> dict[str, Any]:
         t_start = time.perf_counter()
 
-        # 1. STT Stage (Faster-Whisper if audio supplied without transcript)
+        # 1. STT Stage (Faster-Whisper auto-detects EN / ES / Spanglish when audio arrives)
         stt_ms = 0.0
         transcript = (user_text or "").strip()
         if not transcript and audio_b64:
             if ws_sender is not None:
                 await ws_sender(
-                    {"type": "ambient_status", "status": "Listening via Faster-Whisper..."}
+                    {"type": "ambient_status", "status": "Transcribing via Faster-Whisper (EN / ES auto-detect)..."}
                 )
-            transcript, stt_ms = self.stt.transcribe(audio_b64)
+            transcript, stt_ms = self.stt.transcribe(audio_b64, mime_type=audio_mime_type)
             if not transcript:
-                transcript = "Hello, what are your hours?"
+                empty_reply = "I didn't quite catch that — could you please repeat your request?"
+                total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+                if ws_sender is not None:
+                    await ws_sender(
+                        {
+                            "type": "assistant_text",
+                            "text": empty_reply,
+                            "mode": "cascaded",
+                            "language": "en",
+                            "tts_engine": self.tts.engine_name,
+                            "escalate_to_host": False,
+                            "reservation": None,
+                        }
+                    )
+                empty_event = TurnTelemetry(
+                    session_id=session_id,
+                    mode="cascaded",
+                    language="en",
+                    outlet_id=outlet_id,
+                    intent="empty_audio",
+                    router_target="stt_empty",
+                    routing_reason="Faster-Whisper returned empty transcript (silence or background noise)",
+                    ontology_nodes_visited=[],
+                    graph_paths=[],
+                    safety_verdict="NOT_APPLICABLE",
+                    escalate_to_host=False,
+                    ttfa_ms=total_ms,
+                    latency=LatencyBreakdown(stt_ms=stt_ms, total_ms=total_ms),
+                    ambient_status="",
+                    user_transcript="",
+                )
+                telemetry_payload = await self.telemetry.emit(empty_event, ws_sender=ws_sender)
+                return {"reply": empty_reply, "audio_b64": None, "telemetry": telemetry_payload}
+            if ws_sender is not None:
+                await ws_sender({"type": "transcript", "text": transcript})
 
         # 2. SLM / LLM Intent Routing + Native Ollama Tool-Calling when Ollama is live
         decision = self.router.route(transcript, active_outlet_id=outlet_id, memory=memory)

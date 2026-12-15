@@ -16,9 +16,11 @@ export const App: React.FC = () => {
     telemetryFeed,
     isProcessing,
     isSpeaking,
+    fasterWhisperAvailable,
     switchMode,
     selectOutlet,
     sendText,
+    sendAudio,
     triggerBargeIn,
   } = useConciergeSocket();
 
@@ -45,7 +47,9 @@ export const App: React.FC = () => {
           ambientStatus={ambientStatus}
           isProcessing={isProcessing}
           isSpeaking={isSpeaking}
+          fasterWhisperAvailable={fasterWhisperAvailable}
           onSendText={sendText}
+          onSendAudio={sendAudio}
           onBargeIn={triggerBargeIn}
         />
       </div>

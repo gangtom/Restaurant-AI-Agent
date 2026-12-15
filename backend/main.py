@@ -97,6 +97,7 @@ def create_app(
                 "mode": active_mode,
                 "outlet_id": active_outlet,
                 "outlets": tools.list_outlets(),
+                "faster_whisper_available": cascaded_pipeline.stt.is_available,
             }
         )
 
@@ -165,12 +166,14 @@ def create_app(
 
                     user_text = msg.get("text")
                     audio_b64 = msg.get("audio_b64")
+                    audio_mime_type = str(msg.get("mime_type", "audio/webm"))
                     pipeline = native_pipeline if active_mode == "native" else cascaded_pipeline
 
                     async def _run_turn(
                         p: NativeLivePipeline | CascadedPipeline = pipeline,
                         txt: str | None = user_text,
                         aud: str | None = audio_b64,
+                        mime: str = audio_mime_type,
                         out_id: str = active_outlet,
                     ) -> None:
                         await p.process_turn(
@@ -178,6 +181,7 @@ def create_app(
                             outlet_id=out_id,
                             user_text=txt,
                             audio_b64=aud,
+                            audio_mime_type=mime,
                             ws_sender=send_json,
                             memory=session_memory,
                         )

@@ -52,6 +52,7 @@ class NativeLivePipeline:
         outlet_id: str,
         user_text: str | None = None,
         audio_b64: str | None = None,
+        audio_mime_type: str = "audio/webm",
         ws_sender: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
         memory: SessionMemory | None = None,
     ) -> dict[str, Any]:

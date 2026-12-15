@@ -74,6 +74,7 @@ export function useConciergeSocket() {
   const [telemetryFeed, setTelemetryFeed] = useState<TurnTelemetry[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [fasterWhisperAvailable, setFasterWhisperAvailable] = useState(false);
 
   const speakBrowserTTS = useCallback((text: string, language?: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -104,6 +105,9 @@ export function useConciergeSocket() {
         if (data.type === "session_ready") {
           if (data.mode) setMode(data.mode);
           if (data.outlet_id) setOutletId(data.outlet_id);
+          if (typeof data.faster_whisper_available === "boolean") {
+            setFasterWhisperAvailable(data.faster_whisper_available);
+          }
           if (Array.isArray(data.outlets) && data.outlets.length > 0) {
             setOutlets(data.outlets);
           }
@@ -113,6 +117,16 @@ export function useConciergeSocket() {
           setOutletId(data.outlet_id);
         } else if (data.type === "ambient_status") {
           setAmbientStatus(data.status || "");
+        } else if (data.type === "transcript" && data.text) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `${Date.now()}-guest-stt`,
+              role: "guest",
+              text: data.text,
+              timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+            },
+          ]);
         } else if (data.type === "assistant_text") {
           setIsProcessing(false);
           const msg: ChatMessage = {
@@ -193,6 +207,29 @@ export function useConciergeSocket() {
     [mode, outletId]
   );
 
+  const sendAudio = useCallback(
+    (audioB64: string, mimeType: string) => {
+      if (!audioB64) return;
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      setIsProcessing(true);
+      setAmbientStatus("Transcribing via Faster-Whisper (EN / ES auto-detect)...");
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: "user_audio",
+            audio_b64: audioB64,
+            mime_type: mimeType,
+            mode,
+            outlet_id: outletId,
+          })
+        );
+      }
+    },
+    [mode, outletId]
+  );
+
   const triggerBargeIn = useCallback(() => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -214,9 +251,11 @@ export function useConciergeSocket() {
     telemetryFeed,
     isProcessing,
     isSpeaking,
+    fasterWhisperAvailable,
     switchMode,
     selectOutlet,
     sendText,
+    sendAudio,
     triggerBargeIn,
   };
 }
