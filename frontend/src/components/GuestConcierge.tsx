@@ -320,7 +320,7 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
   }, [messages.length, ambientStatus, isListening]);
 
   return (
-    <div className="flex h-full flex-col bg-[#FAF8F5] text-[#1C1917]">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#FAF8F5] text-[#1C1917]">
       {/* Header: Full editorial header in standalone mode, sleek city bar in embedded modal */}
       {embedded ? (
         <div className="border-b border-[#E7E2DA] bg-[#F3EFE8]/70 px-4 py-2.5">
@@ -511,7 +511,7 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
 
       {/* Scrollable Conversation Thread */}
       <div
-        className={`editorial-scroll flex-1 overflow-y-auto ${
+        className={`editorial-scroll min-h-0 flex-1 overflow-y-auto ${
           embedded ? "px-4 py-4" : "px-6 py-6 md:px-12"
         }`}
       >
