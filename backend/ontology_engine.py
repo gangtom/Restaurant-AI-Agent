@@ -13,7 +13,7 @@ import sqlite3
 import unicodedata
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import networkx as nx
 from pydantic import BaseModel, Field
@@ -576,6 +576,48 @@ class CulinaryOntologyEngine:
             graph_paths=paths,
         )
 
+    _DIETARY_PREFERENCE_ALIASES: ClassVar[dict[str, str]] = {
+        "vegetarian": "vegetarian",
+        "vegetariano": "vegetarian",
+        "vegetariana": "vegetarian",
+        "veggie": "vegetarian",
+        "meatless": "vegetarian",
+        "vegan": "vegan",
+        "vegano": "vegan",
+        "vegana": "vegan",
+        "plant-based": "vegan",
+        "plant based": "vegan",
+        "pescatarian": "pescatarian",
+        "pescetarian": "pescatarian",
+        "halal": "halal_friendly",
+        "halal_friendly": "halal_friendly",
+        "pork_free": "pork_free",
+        "pork-free": "pork_free",
+        "no pork": "pork_free",
+        "allium_free": "allium_free",
+        "allium-free": "allium_free",
+        "jain": "allium_free",
+        "low_carb": "low_carb",
+        "low-carb": "low_carb",
+        "keto": "low_carb",
+        "gluten_free": "gluten_free",
+        "gluten-free": "gluten_free",
+        "dairy_free": "dairy_free",
+        "dairy-free": "dairy_free",
+        "nut_free": "nut_free",
+        "nut-free": "nut_free",
+    }
+
+    @classmethod
+    def normalize_dietary_preference(cls, pref: str | None) -> str | None:
+        if not pref:
+            return None
+        key = _strip_accents(pref).strip().replace("_", " ")
+        if key in cls._DIETARY_PREFERENCE_ALIASES:
+            return cls._DIETARY_PREFERENCE_ALIASES[key]
+        key_us = key.replace(" ", "_")
+        return cls._DIETARY_PREFERENCE_ALIASES.get(key_us)
+
     def find_safe_dishes(
         self,
         outlet_id: str,
@@ -583,10 +625,30 @@ class CulinaryOntologyEngine:
         category: str | None = None,
         severity: str = "standard",
         language: str = "en",
+        dietary_preference: str | None = None,
     ) -> MenuSafetyReport:
-        """Evaluate every available dish at an outlet against allergen constraints."""
+        """Evaluate every available dish at an outlet against allergen & dietary constraints."""
         resolved_outlet = normalize_outlet_id(outlet_id) or outlet_id
-        canonical_allergens, unknown_allergens = normalize_allergens(allergens)
+        resolved_diet = self.normalize_dietary_preference(dietary_preference)
+
+        # Gracefully peel off dietary preferences if an LLM passes "vegetarian"/"vegan"
+        # in `allergens` or `category` (while still abstaining on genuine unknown allergens).
+        filtered_allergens: list[str] = []
+        for raw_al in allergens:
+            as_diet = self.normalize_dietary_preference(raw_al)
+            if as_diet and as_diet in ("vegetarian", "vegan", "pescatarian", "halal_friendly", "pork_free", "allium_free", "low_carb"):
+                resolved_diet = resolved_diet or as_diet
+            else:
+                filtered_allergens.append(raw_al)
+
+        resolved_category = category
+        if category:
+            cat_as_diet = self.normalize_dietary_preference(category)
+            if cat_as_diet:
+                resolved_diet = resolved_diet or cat_as_diet
+                resolved_category = None
+
+        canonical_allergens, unknown_allergens = normalize_allergens(filtered_allergens)
 
         report = MenuSafetyReport(
             outlet_id=resolved_outlet,
@@ -614,13 +676,15 @@ class CulinaryOntologyEngine:
                 dish_data = self.graph.nodes[dish_node]
                 if not dish_data.get("available", True):
                     continue
-                if category and dish_data["category"] != category:
+                if resolved_category and dish_data["category"] != resolved_category:
+                    continue
+                if resolved_diet and resolved_diet not in dish_data.get("dietary_tags", []):
                     continue
 
                 assessment = self.check_dish_safety(
                     outlet_id=resolved_outlet,
                     dish_id_or_name=dish_data["id"],
-                    allergens=allergens,
+                    allergens=filtered_allergens,
                     severity=severity,
                     language=language,
                 )
@@ -643,6 +707,91 @@ class CulinaryOntologyEngine:
         if not report.safe_dishes:
             report.escalate_to_host = True
         return report
+
+    def browse_menu(
+        self,
+        outlet_id: str,
+        category: str | None = None,
+        dietary_preference: str | None = None,
+        spice_level: str | None = None,
+        kid_friendly: bool | None = None,
+        shareable: bool | None = None,
+        signature_only: bool | None = None,
+        alcohol_free: bool | None = None,
+        no_raw: bool | None = None,
+        max_price: float | None = None,
+    ) -> dict[str, Any]:
+        """Filter dishes by dietary tags, spice level, kid-friendly, raw/alcohol safety, price & pairings."""
+        resolved_outlet = normalize_outlet_id(outlet_id) or outlet_id
+        resolved_diet = self.normalize_dietary_preference(dietary_preference)
+        resolved_cat = category
+        if category and self.normalize_dietary_preference(category):
+            resolved_diet = resolved_diet or self.normalize_dietary_preference(category)
+            resolved_cat = None
+
+        outlet_node = f"outlet:{resolved_outlet}"
+        if outlet_node not in self.graph:
+            return {"outlet_id": resolved_outlet, "dishes": [], "count": 0, "ontology_nodes_visited": []}
+
+        dishes_out: list[dict[str, Any]] = []
+        nodes_visited: list[str] = [outlet_node]
+        for _, station_node, st_edge in self.graph.out_edges(outlet_node, data=True):
+            if st_edge.get("relation") != "HAS_STATION":
+                continue
+            for _, dish_node, dish_edge in self.graph.out_edges(station_node, data=True):
+                if dish_edge.get("relation") != "PREPARES":
+                    continue
+                d = self.graph.nodes[dish_node]
+                if not d.get("available", True):
+                    continue
+                if resolved_cat and d.get("category") != resolved_cat:
+                    continue
+                if resolved_diet and resolved_diet not in d.get("dietary_tags", []):
+                    continue
+                if spice_level and d.get("spice_level", "none") != spice_level.lower():
+                    continue
+                if kid_friendly is True and not d.get("is_kid_friendly"):
+                    continue
+                if shareable is True and not d.get("is_shareable"):
+                    continue
+                if signature_only is True and not d.get("is_signature"):
+                    continue
+                if alcohol_free is True and not d.get("alcohol_free", 1):
+                    continue
+                if no_raw is True and d.get("contains_raw"):
+                    continue
+                if max_price is not None and float(d.get("price_usd", 0)) > max_price:
+                    continue
+
+                nodes_visited.append(dish_node)
+                dishes_out.append(
+                    {
+                        "dish_id": d["id"],
+                        "name": d["name"],
+                        "name_es": d.get("name_es", d["name"]),
+                        "category": d["category"],
+                        "price_usd": d["price_usd"],
+                        "description": d["description"],
+                        "dietary_tags": d.get("dietary_tags", []),
+                        "spice_level": d.get("spice_level", "none"),
+                        "is_kid_friendly": bool(d.get("is_kid_friendly", 0)),
+                        "is_shareable": bool(d.get("is_shareable", 0)),
+                        "is_signature": bool(d.get("is_signature", 0)),
+                        "contains_raw": bool(d.get("contains_raw", 0)),
+                        "alcohol_free": bool(d.get("alcohol_free", 1)),
+                        "calories": d.get("calories", 450),
+                        "flavor_profile": d.get("flavor_profile", "savory"),
+                        "pairing_note": d.get("pairing_note", ""),
+                    }
+                )
+
+        dishes_out.sort(key=lambda item: (item["category"], item["name"]))
+        return {
+            "outlet_id": resolved_outlet,
+            "count": len(dishes_out),
+            "dishes": dishes_out,
+            "ontology_nodes_visited": nodes_visited,
+        }
 
     def list_outlet_dishes(self, outlet_id: str) -> list[dict[str, Any]]:
         """Return all dish node dicts for a given outlet."""

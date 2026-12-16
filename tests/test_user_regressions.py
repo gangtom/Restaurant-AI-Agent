@@ -374,3 +374,65 @@ def test_whisper_retranscribes_as_english_when_hindi_or_garbled_detected(
     assert "language" not in calls[0]
     assert calls[1]["language"] == "en"
 
+
+def test_vegetarian_query_in_sf_returns_verified_dishes_even_if_passed_as_allergen_or_category(
+    tmp_path: Path,
+) -> None:
+    """Regression: Asking for vegetarian options in SF must return verified veg dishes, not 0 dishes."""
+    db_path = tmp_path / "veg_sf.db"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+    tools = ConciergeTools(db_path=db_path)
+
+    # 1. Clean dietary_preference parameter
+    res_pref = tools.execute(
+        "find_safe_dishes",
+        {"outlet_id": "sf_jackson_sq", "allergens": [], "dietary_preference": "vegetarian"},
+    )
+    safe_names = {d["dish_name"] for d in res_pref.data["safe_dishes"]}
+    assert "Charred Wild Maitake & Heirloom Corn" in safe_names
+    assert "Sonoma Heirloom Tomato Tartare" in safe_names
+    assert len(safe_names) >= 4
+
+    # 2. Even if an LLM passes "vegetarian" inside allergens or category, it still succeeds cleanly
+    res_in_allergens = tools.execute(
+        "find_safe_dishes",
+        {"outlet_id": "sf_jackson_sq", "allergens": ["vegetarian"]},
+    )
+    assert len(res_in_allergens.data["safe_dishes"]) >= 4
+
+    res_in_category = tools.execute(
+        "find_safe_dishes",
+        {"outlet_id": "sf_jackson_sq", "allergens": [], "category": "vegetarian"},
+    )
+    assert len(res_in_category.data["safe_dishes"]) >= 4
+
+
+def test_browse_menu_filters_by_spice_kid_friendly_raw_alcohol_and_returns_pairings(
+    tmp_path: Path,
+) -> None:
+    """Regression: browse_menu must filter rich dish categorizations and expose calories & pairings."""
+    db_path = tmp_path / "browse.db"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+    tools = ConciergeTools(db_path=db_path)
+
+    kid_veg = tools.execute(
+        "browse_menu",
+        {
+            "outlet_id": "sf_jackson_sq",
+            "dietary_preference": "vegetarian",
+            "kid_friendly": True,
+            "no_raw": True,
+            "alcohol_free": True,
+        },
+    )
+    assert kid_veg.data["count"] >= 2
+    for dish in kid_veg.data["dishes"]:
+        assert dish["is_kid_friendly"] is True
+        assert dish["contains_raw"] is False
+        assert dish["alcohol_free"] is True
+        assert dish["calories"] > 0
+        assert dish["pairing_note"]
+        assert dish["flavor_profile"]
+        assert dish["spice_level"] == "none"
+
+

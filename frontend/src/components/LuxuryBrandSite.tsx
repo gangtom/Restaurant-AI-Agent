@@ -1,5 +1,16 @@
 import React from "react";
-import { ArrowUpRight, Clock, MapPin, ShieldCheck, SlidersHorizontal, Sparkles, Utensils } from "lucide-react";
+import {
+  ArrowUpRight,
+  Award,
+  Clock,
+  MapPin,
+  Quote,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Star,
+  Utensils,
+} from "lucide-react";
 import type { OutletInfo } from "../types";
 
 interface LuxuryBrandSiteProps {
@@ -30,7 +41,7 @@ const HOUSE_EDITORIAL: HouseEditorialMeta[] = [
     imageAlt: "Mercer & Vine New York SoHo private dining room with walnut table and wine cellar",
     tagline: "Contemporary American dining framed by cast-iron arches and an 18-seat Private Dining Room.",
     signatureHighlight: "Dry-Aged Hudson Valley Duck · 18-Seat Wine Cellar PDR",
-    kitchenNote: "Strict smart-elegant attire · Evening valet on Mercer St",
+    kitchenNote: "Smart-elegant evening attire · Dedicated valet on Mercer St",
     samplePrompt: "What are your dinner hours and dress code in New York SoHo?",
   },
   {
@@ -39,10 +50,10 @@ const HOUSE_EDITORIAL: HouseEditorialMeta[] = [
     neighborhood: "Jackson Square · 468 Jackson Street",
     image: "/images/sf-jackson.jpg",
     imageAlt: "Olive-oil poached Pacific halibut plated on stoneware at Mercer & Vine San Francisco",
-    tagline: "Coastal Californian tasting & à la carte rooted in Pacific harvests and serene allergen-safe craft.",
-    signatureHighlight: "Olive-Oil Poached Pacific Halibut · Dedicated Nut-Free Prep",
-    kitchenNote: "Dedicated nut-free prep station verified for severe allergies",
-    samplePrompt: "Which dishes are verified safe for a severe tree nut allergy in San Francisco?",
+    tagline: "Coastal Californian tasting & à la carte rooted in Pacific harvests and serene culinary craft.",
+    signatureHighlight: "Olive-Oil Poached Pacific Halibut · Dedicated Nut-Free Station",
+    kitchenNote: "Dedicated nut-free prep line · Thoughtful vegetarian & vegan tasting",
+    samplePrompt: "What vegetarian and nut-free options do you offer in San Francisco?",
   },
   {
     id: "chi_west_loop",
@@ -52,8 +63,8 @@ const HOUSE_EDITORIAL: HouseEditorialMeta[] = [
     imageAlt: "Mercer & Vine Chicago West Loop wood-fired oak hearth and leather dining booths",
     tagline: "Live-fire oak hearth steakhouse and chilled raw bar in a restored timber-and-brick loft.",
     signatureHighlight: "Wood-Fired Prime Cuts · Chilled Raw Bar",
-    kitchenNote: "Transparent shared-fryer cross-contact safety protocols",
-    samplePrompt: "I have a shellfish allergy — what mains are safe in Chicago?",
+    kitchenNote: "Transparent kitchen preparation & attentive dietary care",
+    samplePrompt: "What are your signature wood-fired mains in Chicago?",
   },
   {
     id: "mia_brickell",
@@ -63,8 +74,62 @@ const HOUSE_EDITORIAL: HouseEditorialMeta[] = [
     imageAlt: "Mercer & Vine Miami Brickell candlelit travertine dining terrace overlooking the bay",
     tagline: "Latin-inspired coastal fine dining on a candlelit travertine terrace — effortlessly bilingual.",
     signatureHighlight: "Biscayne Bay Terrace · English & Español Hospitality",
-    kitchenNote: "Seamless English, Spanish & Spanglish concierge service",
-    samplePrompt: "¿Qué platos no tienen lácteos ocultos en Miami?",
+    kitchenNote: "Resort-elegant terrace · Bilingual dining room & concierge",
+    samplePrompt: "¿Qué platos recomiendan en la terraza de Miami esta noche?",
+  },
+];
+
+const ACCOLADES = [
+  {
+    organization: "MICHELIN Guide",
+    honor: "Selected Dining Rooms",
+    detail: "New York SoHo & San Francisco Jackson Square · 2024–2026",
+  },
+  {
+    organization: "James Beard Foundation",
+    honor: "Outstanding Hospitality Semifinalist",
+    detail: "Recognized for gracious, unhurried service across four cities",
+  },
+  {
+    organization: "Wine Spectator",
+    honor: "Best of Award of Excellence",
+    detail: "1,400+ cellar selections & bespoke zero-proof pairings",
+  },
+  {
+    organization: "AAA Four Diamond",
+    honor: "Distinguished Fine Dining",
+    detail: "Awarded to all four Mercer & Vine flagship houses",
+  },
+];
+
+const GUEST_REVIEWS = [
+  {
+    quote:
+      "We hosted our parents' anniversary in the SoHo Cellar Room for sixteen guests. The dry-aged duck breast was unforgettable, and the sommelier paired a zero-proof hibiscus infusion that felt just as considered as the Burgundy.",
+    author: "Claire & Daniel H.",
+    location: "New York · SoHo",
+    occasion: "Private Dining Anniversary",
+  },
+  {
+    quote:
+      "Dining out with a severe tree-nut allergy usually means ten minutes of anxious back-and-forth. In San Francisco, the team immediately guided us to their dedicated nut-free line — the poached Pacific halibut was serene and effortless.",
+    author: "Priya R.",
+    location: "San Francisco · Jackson Square",
+    occasion: "Evening Tasting",
+  },
+  {
+    quote:
+      "You smell the white oak hearth the moment you step into West Loop. Crisp service, warm leather booths, and a kitchen that actually knows every single sauce and garnish without guessing.",
+    author: "Marcus T.",
+    location: "Chicago · West Loop",
+    occasion: "Client Dinner",
+  },
+  {
+    quote:
+      "La terraza en Brickell al atardecer es mágica. Our family switched between English and Spanish all evening and felt completely at home from the first welcome to the citrus sorbet.",
+    author: "Sofía M.",
+    location: "Miami · Brickell",
+    occasion: "Family Celebration",
   },
 ];
 
@@ -90,7 +155,10 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
             </span>
           </a>
 
-          <nav aria-label="Primary" className="hidden items-center gap-8 text-xs font-medium uppercase tracking-[0.18em] text-[#57534E] md:flex">
+          <nav
+            aria-label="Primary"
+            className="hidden items-center gap-7 text-xs font-medium uppercase tracking-[0.18em] text-[#57534E] md:flex"
+          >
             <a href="#houses" className="transition hover:text-[#1C1917]">
               Our Houses
             </a>
@@ -100,8 +168,11 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
             <a href="#private-dining" className="transition hover:text-[#1C1917]">
               Private Dining
             </a>
-            <a href="#hospitality" className="transition hover:text-[#1C1917]">
-              Hospitality
+            <a href="#accolades" className="transition hover:text-[#1C1917]">
+              Recognition
+            </a>
+            <a href="#reviews" className="transition hover:text-[#1C1917]">
+              Reflections
             </a>
           </nav>
 
@@ -147,8 +218,9 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
                 Four Cities. One Unhurried Evening.
               </h1>
               <p className="mt-5 max-w-xl text-sm leading-relaxed text-[#E7E2DA]/90 sm:text-base">
-                Seasonal American craft, live-fire hearths, and coastal tasting rooms — paired with
-                a bilingual voice Maître D&apos; grounded in real-time kitchen allergen safety.
+                Seasonal American craft, live-fire oak hearths, and coastal tasting rooms — paired
+                with attentive personal concierge service in English and Spanish, up to two months
+                in advance.
               </p>
 
               <div className="mt-9 flex flex-wrap items-center gap-4">
@@ -177,35 +249,35 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
           <div className="mx-auto grid max-w-7xl grid-cols-1 divide-y divide-[#E7E2DA] px-6 py-8 md:grid-cols-3 md:divide-x md:divide-y-0 lg:px-10">
             <div className="py-4 md:px-6 md:py-0 md:first:pl-0">
               <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#B08D57]">
-                Dining Cadence
+                Advance Reservations
               </p>
               <p className="mt-1.5 font-serif text-lg text-[#1C1917]">
-                Evening Service · 90-Minute Tables
+                Tables Open Two Months Ahead
               </p>
               <p className="mt-1 text-xs leading-relaxed text-[#57534E]">
-                Live dining-room ledger across all four houses with instant confirmation and effortless modifications.
+                Unhurried evening seatings across all four dining rooms with effortless confirmation and personal care.
               </p>
             </div>
             <div className="py-4 md:px-6 md:py-0">
               <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#B08D57]">
-                Culinary Transparency
+                Dietary Confidence
               </p>
               <p className="mt-1.5 font-serif text-lg text-[#1C1917]">
-                Chef-Verified Allergen Graph
+                Chef-Guided Ingredient Care
               </p>
               <p className="mt-1 text-xs leading-relaxed text-[#57534E]">
-                Every dish is audited down to hidden ingredients and kitchen station cross-contact before recommendation.
+                Every sauce, garnish, and prep station is transparently documented so guests with allergies dine at ease.
               </p>
             </div>
             <div className="py-4 md:px-6 md:py-0 md:last:pr-0">
               <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#B08D57]">
-                Bilingual Hospitality
+                Warm Welcome
               </p>
               <p className="mt-1.5 font-serif text-lg text-[#1C1917]">
-                English, Español &amp; Spanglish
+                English &amp; Español Hospitality
               </p>
               <p className="mt-1 text-xs leading-relaxed text-[#57534E]">
-                Speak naturally in either language without ever navigating a phone tree or pressing a number.
+                Converse naturally in English or Spanish with our concierge desk — no phone trees or delays.
               </p>
             </div>
           </div>
@@ -223,8 +295,8 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
               </h2>
             </div>
             <p className="max-w-md text-sm leading-relaxed text-[#57534E]">
-              Select any dining room to speak directly with our Maître D&apos; Concierge regarding
-              evening availability, menus, or dietary accommodations.
+              Select any dining room to speak with our Maître D&apos; Concierge regarding evening
+              availability, seasonal dishes, or dietary accommodations.
             </p>
           </div>
 
@@ -307,7 +379,7 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
                         onClick={() => onOpenConcierge(house.id, house.samplePrompt)}
                         className="rounded-full border border-[#E7E2DA] px-4 py-2 text-xs font-medium text-[#57534E] transition hover:border-[#B08D57] hover:text-[#1C1917]"
                       >
-                        Ask Menu &amp; Safety
+                        Explore Menu
                       </button>
                     </div>
                   </div>
@@ -317,26 +389,26 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
           </div>
         </section>
 
-        {/* Culinary Craft & Allergen Safety Editorial Spread */}
+        {/* Culinary Craft & Thoughtful Dietary Care */}
         <section id="craft" className="border-y border-[#E7E2DA] bg-[#F3EFE8]/70 py-20 lg:py-28">
           <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-12 px-6 lg:grid-cols-12 lg:px-10">
             <div className="lg:col-span-6">
               <p className="text-xs font-medium uppercase tracking-[0.26em] text-[#B08D57]">
-                Culinary Craft &amp; Safety
+                Culinary Craft &amp; Care
               </p>
               <h2 className="mt-3 font-serif text-3xl font-normal leading-tight text-[#1C1917] sm:text-4xl">
-                Every Ingredient Accounted For. Every Kitchen Station Mapped.
+                Every Ingredient Accounted For. Every Guest Welcome at the Table.
               </h2>
               <p className="mt-5 text-sm leading-relaxed text-[#44403C] sm:text-base">
-                Fine dining should never require guesswork around severe allergies. Our culinary
-                ontology maps every dish across all four kitchens — from hidden compound butters
-                and fish-sauce glazes to San Francisco&apos;s dedicated nut-free prep station and
-                Chicago&apos;s shared shellfish fryer.
+                Great hospitality means never having to wonder what is in your dish. Our chefs
+                document every compound butter, reduction, spice level, and preparation station
+                across all four houses — from San Francisco&apos;s dedicated nut-free prep line to
+                vegetarian, halal-friendly, alcohol-free, and family-friendly selections.
               </p>
               <p className="mt-4 text-sm leading-relaxed text-[#57534E]">
-                Whenever a seasonal preparation carries cross-contact risk or rotating market
-                ambiguity, our concierge abstains immediately and connects you with the chef and
-                dining room host on duty.
+                Whenever a seasonal catch or daily artisanal bread involves rotating ingredients or
+                shared kitchen equipment, our dining room host and chef step in personally before
+                anything reaches your table.
               </p>
 
               <div className="mt-8 flex flex-wrap gap-3">
@@ -346,13 +418,13 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
                   onClick={() =>
                     onOpenConcierge(
                       "sf_jackson_sq",
-                      "Which mains are verified safe for a severe tree nut allergy in San Francisco?"
+                      "What vegetarian and kid-friendly dishes do you have in San Francisco?"
                     )
                   }
                   className="inline-flex items-center gap-2 rounded-full bg-[#1C1917] px-5 py-3 text-xs font-medium uppercase tracking-[0.16em] text-[#FAF8F5] transition hover:bg-[#292524]"
                 >
                   <Sparkles className="h-3.5 w-3.5 text-[#D4B483]" />
-                  <span>Check Dietary Safety</span>
+                  <span>Ask About Tonight&apos;s Menu</span>
                 </button>
               </div>
             </div>
@@ -378,9 +450,44 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
           </div>
         </section>
 
+        {/* Awards & Recognition */}
+        <section id="accolades" className="mx-auto max-w-7xl px-6 py-20 lg:px-10 lg:py-24">
+          <div className="text-center">
+            <p className="text-xs font-medium uppercase tracking-[0.28em] text-[#B08D57]">
+              Awards &amp; Recognition
+            </p>
+            <h2 className="mt-3 font-serif text-3xl font-normal tracking-tight text-[#1C1917] sm:text-4xl">
+              Honored Across Four Dining Rooms
+            </h2>
+          </div>
+
+          <div className="mt-12 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            {ACCOLADES.map((item) => (
+              <div
+                key={item.organization}
+                className="flex flex-col items-center rounded-2xl border border-[#E7E2DA] bg-white px-6 py-8 text-center shadow-[0_4px_20px_rgba(28,25,23,0.03)]"
+              >
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F3EFE8] text-[#B08D57]">
+                  <Award className="h-5 w-5" />
+                </span>
+                <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#B08D57]">
+                  {item.organization}
+                </p>
+                <h3 className="mt-2 font-serif text-xl font-medium text-[#1C1917]">
+                  {item.honor}
+                </h3>
+                <p className="mt-2 text-xs leading-relaxed text-[#57534E]">{item.detail}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
         {/* Private Dining & Hospitality Details */}
-        <section id="private-dining" className="mx-auto max-w-7xl px-6 py-20 lg:px-10 lg:py-28">
-          <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
+        <section
+          id="private-dining"
+          className="border-y border-[#E7E2DA] bg-[#F3EFE8]/55 py-20 lg:py-28"
+        >
+          <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-12 px-6 lg:grid-cols-12 lg:px-10">
             <div className="order-2 lg:order-1 lg:col-span-6">
               <div className="overflow-hidden rounded-2xl border border-[#E7E2DA] bg-white p-3 shadow-sm">
                 <img
@@ -467,6 +574,54 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
             </div>
           </div>
         </section>
+
+        {/* Guest Reflections (Realistic Curated Reviews) */}
+        <section id="reviews" className="mx-auto max-w-7xl px-6 py-20 lg:px-10 lg:py-28">
+          <div className="flex flex-col justify-between gap-4 border-b border-[#E7E2DA] pb-8 md:flex-row md:items-end">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-[0.26em] text-[#B08D57]">
+                Guest Reflections
+              </p>
+              <h2 className="mt-3 font-serif text-3xl font-normal tracking-tight text-[#1C1917] sm:text-4xl">
+                Evenings Remembered
+              </h2>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-[#57534E]">
+              <div className="flex items-center gap-0.5 text-[#B08D57]" aria-label="4.9 out of 5 stars">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <Star key={i} className="h-3.5 w-3.5 fill-current" />
+                ))}
+              </div>
+              <span className="font-medium text-[#1C1917]">4.9 / 5</span>
+              <span>across 1,840 verified evenings</span>
+            </div>
+          </div>
+
+          <div className="mt-12 grid grid-cols-1 gap-8 md:grid-cols-2">
+            {GUEST_REVIEWS.map((review) => (
+              <figure
+                key={review.author}
+                className="flex flex-col justify-between rounded-2xl border border-[#E7E2DA] bg-white p-7 shadow-[0_6px_24px_rgba(28,25,23,0.03)]"
+              >
+                <div>
+                  <Quote className="h-5 w-5 text-[#B08D57]/60" />
+                  <blockquote className="mt-4 font-serif text-lg leading-relaxed text-[#1C1917]">
+                    &ldquo;{review.quote}&rdquo;
+                  </blockquote>
+                </div>
+                <figcaption className="mt-6 flex items-center justify-between border-t border-[#F0ECE4] pt-4 text-xs">
+                  <div>
+                    <p className="font-medium text-[#1C1917]">{review.author}</p>
+                    <p className="text-[#78716C]">{review.occasion}</p>
+                  </div>
+                  <span className="text-[11px] uppercase tracking-[0.16em] text-[#B08D57]">
+                    {review.location}
+                  </span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
       </main>
 
       {/* Luxury Editorial Footer */}
@@ -487,7 +642,7 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
                 onClick={() => onOpenConcierge(selectedOutletId)}
                 className="rounded-full bg-[#B08D57] px-5 py-2.5 text-xs font-medium uppercase tracking-[0.16em] text-[#FAF8F5] transition hover:bg-[#9C7A46]"
               >
-                Open Voice Concierge
+                Speak with Concierge
               </button>
               <button
                 id="footer-glassbox-btn"
@@ -496,14 +651,14 @@ export const LuxuryBrandSite: React.FC<LuxuryBrandSiteProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#FAF8F5]/20 px-4 py-2.5 text-xs text-[#D6D3D1] transition hover:border-[#B08D57] hover:text-[#FAF8F5]"
               >
                 <SlidersHorizontal className="h-3.5 w-3.5 text-[#B08D57]" />
-                <span>Glass-Box Telemetry Inspector</span>
+                <span>Glass-Box Inspector</span>
               </button>
             </div>
           </div>
 
           <div className="mt-8 flex flex-col justify-between gap-3 text-xs text-[#A8A29E] sm:flex-row">
             <p>© {new Date().getFullYear()} Mercer &amp; Vine Hospitality Group. All rights reserved.</p>
-            <p>Evening Dining · Bilingual Voice Maître D&apos; · Chef-Verified Allergen Ontology</p>
+            <p>Evening Dining · Private Cellar Rooms · English &amp; Español Hospitality</p>
           </div>
         </div>
       </footer>

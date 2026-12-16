@@ -188,6 +188,7 @@ class ConciergeTools:
                 category=args.get("category") or None,
                 severity=_safe_str(args.get("severity"), "standard"),
                 language=_safe_str(args.get("language"), "en"),
+                dietary_preference=args.get("dietary_preference") or None,
             )
             elapsed = (time.perf_counter() - t0) * 1000.0
 
@@ -208,11 +209,37 @@ class ConciergeTools:
             return ToolExecutionResult(
                 tool_name=tool_name,
                 data=report.model_dump(mode="json"),
-                ambient_status=f"Checking {outlet_label} kitchen cross-contact...",
+                ambient_status=f"Checking {outlet_label} kitchen menu & safety...",
                 ontology_nodes_visited=report.ontology_nodes_visited,
                 graph_paths=paths,
                 safety_verdict=verdict,
                 escalate_to_host=report.escalate_to_host or bool(report.abstained_dishes),
+                latency_ms=round(elapsed, 2),
+            )
+
+        if tool_name == "browse_menu":
+            raw_max = args.get("max_price")
+            max_price = float(raw_max) if raw_max not in (None, "") else None
+            menu_data = self.ontology.browse_menu(
+                outlet_id=outlet_id,
+                category=args.get("category") or None,
+                dietary_preference=args.get("dietary_preference") or None,
+                spice_level=args.get("spice_level") or None,
+                kid_friendly=bool(args["kid_friendly"]) if args.get("kid_friendly") is not None else None,
+                shareable=bool(args["shareable"]) if args.get("shareable") is not None else None,
+                signature_only=bool(args["signature_only"]) if args.get("signature_only") is not None else None,
+                alcohol_free=bool(args["alcohol_free"]) if args.get("alcohol_free") is not None else None,
+                no_raw=bool(args["no_raw"]) if args.get("no_raw") is not None else None,
+                max_price=max_price,
+            )
+            elapsed = (time.perf_counter() - t0) * 1000.0
+            return ToolExecutionResult(
+                tool_name=tool_name,
+                data=menu_data,
+                ambient_status=f"Reviewing {outlet_label} seasonal menu...",
+                ontology_nodes_visited=menu_data.get("ontology_nodes_visited", []),
+                safety_verdict="NOT_APPLICABLE",
+                escalate_to_host=False,
                 latency_ms=round(elapsed, 2),
             )
 
@@ -444,7 +471,11 @@ class ConciergeTools:
                 "type": "function",
                 "function": {
                     "name": "find_safe_dishes",
-                    "description": "Find all safe, unsafe, and abstained dishes at an outlet for given allergens.",
+                    "description": (
+                        "Find safe, unsafe, and abstained dishes at an outlet for specific allergens "
+                        "(e.g. dairy, tree_nuts, shellfish, gluten, peanuts, soy, eggs, sesame, fish) "
+                        "and optional dietary_preference (vegetarian, vegan, pescatarian, halal, low_carb)."
+                    ),
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -457,10 +488,76 @@ class ConciergeTools:
                                 "type": "string",
                                 "enum": ["starter", "raw_bar", "main", "side", "dessert"],
                             },
+                            "dietary_preference": {
+                                "type": "string",
+                                "enum": [
+                                    "vegetarian",
+                                    "vegan",
+                                    "pescatarian",
+                                    "halal",
+                                    "pork_free",
+                                    "allium_free",
+                                    "low_carb",
+                                    "gluten_free",
+                                    "dairy_free",
+                                    "nut_free",
+                                ],
+                            },
                             "severity": {"type": "string", "enum": ["standard", "anaphylaxis"]},
                             "language": {"type": "string", "enum": ["en", "es"]},
                         },
                         "required": ["outlet_id", "allergens"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "browse_menu",
+                    "description": (
+                        "Browse and filter dishes by dietary preference (vegetarian, vegan, pescatarian, "
+                        "halal, pork_free, allium_free, low_carb), course category, spice level, "
+                        "kid_friendly, shareable, signature_only, alcohol_free, no_raw (pregnancy-safe), "
+                        "max_price, calories, and sommelier pairings. Do NOT use for severe allergen checks."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "outlet_id": {
+                                "type": "string",
+                                "enum": ["nyc_soho", "sf_jackson_sq", "chi_west_loop", "mia_brickell"],
+                            },
+                            "category": {
+                                "type": "string",
+                                "enum": ["starter", "raw_bar", "main", "side", "dessert"],
+                            },
+                            "dietary_preference": {
+                                "type": "string",
+                                "enum": [
+                                    "vegetarian",
+                                    "vegan",
+                                    "pescatarian",
+                                    "halal",
+                                    "pork_free",
+                                    "allium_free",
+                                    "low_carb",
+                                    "gluten_free",
+                                    "dairy_free",
+                                    "nut_free",
+                                ],
+                            },
+                            "spice_level": {
+                                "type": "string",
+                                "enum": ["none", "mild", "medium", "spicy"],
+                            },
+                            "kid_friendly": {"type": "boolean"},
+                            "shareable": {"type": "boolean"},
+                            "signature_only": {"type": "boolean"},
+                            "alcohol_free": {"type": "boolean"},
+                            "no_raw": {"type": "boolean"},
+                            "max_price": {"type": "number"},
+                        },
+                        "required": ["outlet_id"],
                     },
                 },
             },

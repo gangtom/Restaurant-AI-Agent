@@ -797,7 +797,7 @@ def format_grounded_response(
             return (
                 f"Buenas noticias: **{dish}** está verificado como seguro en nuestra cocina ({reason})."
                 if is_es
-                else f"Good news — **{dish}** is verified safe by our kitchen ontology ({reason})."
+                else f"Good news — **{dish}** is verified safe by our kitchen ({reason})."
             )
         if data.get("escalate_to_host"):
             return (
@@ -826,14 +826,14 @@ def format_grounded_response(
             if abstained:
                 blocked = ", ".join(d["dish_name"] for d in abstained[:3])
                 note = (
-                    f" Nota de seguridad: bloqueamos {blocked} por riesgo de contacto cruzado o ingredientes ambiguos."
+                    f" Nota de seguridad: excluimos {blocked} por riesgo de contacto cruzado o ingredientes de temporada."
                     if is_es
-                    else f" Safety note: we excluded {blocked} due to kitchen cross-contact or ambiguous risk."
+                    else f" Safety note: we excluded {blocked} due to kitchen cross-contact or seasonal ingredient variation."
                 )
             return (
-                f"Según nuestra ontología culinaria, estas opciones son seguras: **{joined}**.{note}"
+                f"Según los registros de nuestra cocina, estas opciones son seguras: **{joined}**.{note}"
                 if is_es
-                else f"Based on our kitchen ontology, these dishes are verified safe: **{joined}**.{note}"
+                else f"Our kitchen has verified these dishes as safe for you: **{joined}**.{note}"
             )
         return (
             f"No encontramos platos verificados como 100% seguros ({len(unsafe)} excluidos, {len(abstained)} bloqueados). "
@@ -843,6 +843,21 @@ def format_grounded_response(
                 f"No dishes passed our strict safety gate ({len(unsafe)} excluded, {len(abstained)} abstained). "
                 "Let me connect you directly with our host and chef for personalized guidance."
             )
+        )
+
+    if tool_result.tool_name == "browse_menu":
+        dishes = data.get("dishes", [])
+        if not dishes:
+            return (
+                "No encontré platos exactos con esos criterios, pero con gusto puedo consultar con nuestro chef."
+                if is_es
+                else "I didn't find an exact match for those preferences on tonight's menu, though our chef would be happy to discuss accommodations."
+            )
+        names = ", ".join(d["name"] for d in dishes[:6])
+        return (
+            f"En nuestro menú de hoy le recomiendo: **{names}**."
+            if is_es
+            else f"From tonight's menu, we can offer: **{names}**."
         )
 
     if tool_result.tool_name == "create_reservation":
@@ -942,6 +957,7 @@ KNOWN_TOOL_NAMES = frozenset(
     {
         "check_dish_safety",
         "find_safe_dishes",
+        "browse_menu",
         "check_availability",
         "create_reservation",
         "get_reservation",

@@ -128,6 +128,17 @@ CREATE TABLE dishes (
             'unknown'
         )
     ),
+    spice_level TEXT NOT NULL DEFAULT 'none' CHECK (
+        spice_level IN ('none', 'mild', 'medium', 'spicy')
+    ),
+    is_kid_friendly INTEGER NOT NULL DEFAULT 0,
+    is_shareable INTEGER NOT NULL DEFAULT 0,
+    is_signature INTEGER NOT NULL DEFAULT 0,
+    contains_raw INTEGER NOT NULL DEFAULT 0,
+    alcohol_free INTEGER NOT NULL DEFAULT 1,
+    calories INTEGER NOT NULL DEFAULT 480,
+    flavor_profile TEXT NOT NULL DEFAULT 'savory',
+    pairing_note TEXT NOT NULL DEFAULT '',
     available INTEGER NOT NULL DEFAULT 1
 );
 
@@ -1516,6 +1527,212 @@ def build_tables() -> list[tuple[str, str, str, str, int, int, int]]:
     return rows
 
 
+def _derive_dish_categorizations(dish: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically derive grounded culinary categorizations from each dish's recipe."""
+    name_l = dish["name"].lower()
+    desc_l = dish["description"].lower()
+    text = f"{name_l} {desc_l}"
+    cat = dish["category"]
+    ing_ids = {ing_id for ing_id, _, _, _ in dish["ingredients"]}
+    removable_ings = {ing_id for ing_id, _, rem, _ in dish["ingredients"] if rem}
+    tags = set(dish.get("dietary_tags", []))
+
+    # Raw / undercooked check (pregnancy & immunocompromised safety)
+    contains_raw = int(
+        (
+            cat == "raw_bar"
+            or any(
+                kw in text
+                for kw in ("crudo", "oyster", "tartare", "ceviche", "tiradito", "raw ", "carpaccio")
+            )
+        )
+        and "tomato tartare" not in name_l
+    )
+
+    # Alcohol check (wine / cognac / sherry reductions & glazes)
+    has_alcohol = any(
+        kw in text
+        for kw in ("wine", "cognac", "sherry", "champagne", "bourbon", "rum", "brandy", "vermouth")
+    )
+    alcohol_free = 0 if has_alcohol else 1
+
+    # Spice level
+    if any(
+        kw in text
+        for kw in ("habanero", "chile", "chili", "spicy", "jalapeno", "jalapeño", "aji amarillo", "ají")
+    ):
+        spice_level = "medium" if "mild" not in text else "mild"
+    elif any(kw in text for kw in ("peppercorn", "ginger", "wasabi", "horseradish", "mojo", "chimichurri")):
+        spice_level = "mild"
+    else:
+        spice_level = "none"
+
+    # Protein / religious / lifestyle tags derived strictly from ingredients
+    joined_ings = " ".join(ing_ids)
+    has_pork = any(
+        kw in text or kw in joined_ings
+        for kw in ("pork", "bacon", "pancetta", "chorizo", "prosciutto", "lardon")
+    )
+    has_meat = has_pork or any(
+        kw in text or kw in joined_ings
+        for kw in (
+            "beef",
+            "steak",
+            "filet",
+            "ribeye",
+            "strip",
+            "wagyu",
+            "duck",
+            "chicken",
+            "lamb",
+            "veal",
+            "bone_marrow",
+            "duck_fat",
+        )
+    )
+    has_seafood = any(
+        kw in text or kw in joined_ings
+        for kw in (
+            "fish",
+            "halibut",
+            "salmon",
+            "tuna",
+            "branzino",
+            "snapper",
+            "scallop",
+            "oyster",
+            "lobster",
+            "shrimp",
+            "crab",
+            "octopus",
+            "caviar",
+            "anchovy",
+            "dashi",
+            "sea_bass",
+            "bonito",
+        )
+    )
+    has_allium = any(
+        kw in text or kw in joined_ings
+        for kw in ("shallot", "onion", "garlic", "chive", "scallion", "leek")
+    )
+
+    if not has_pork:
+        tags.add("pork_free")
+    if not has_meat and not has_seafood and "vegetarian" not in tags and "vegan" not in tags:
+        tags.add("vegetarian")
+    if "vegan" in tags:
+        tags.add("vegetarian")
+    if not has_meat:
+        tags.add("pescatarian")
+    if not has_pork and alcohol_free and ("vegetarian" in tags or has_seafood):
+        tags.add("halal_friendly")
+    if not has_allium:
+        tags.add("allium_free")
+    if cat in ("main", "raw_bar") and not any(
+        kw in text
+        for kw in (
+            "risotto",
+            "pasta",
+            "brioche",
+            "potato",
+            "fries",
+            "arepa",
+            "corn",
+            "bread",
+            "tart",
+            "cake",
+            "sorbet",
+        )
+    ):
+        tags.add("low_carb")
+    if any(i in removable_ings for i in ("beurre_monte", "parmesan", "butter", "cream")):
+        tags.add("modifiable_dairy_free")
+
+    # Kid-friendly, shareable, signature flags
+    is_kid_friendly = int(
+        spice_level == "none"
+        and not contains_raw
+        and bool(alcohol_free)
+        and (
+            cat in ("side", "dessert")
+            or any(
+                kw in name_l
+                for kw in (
+                    "fries",
+                    "potato",
+                    "risotto",
+                    "filet",
+                    "halibut",
+                    "salmon",
+                    "arepa",
+                    "sorbet",
+                    "brioche",
+                    "corn",
+                    "chicken",
+                )
+            )
+        )
+    )
+    is_shareable = int(
+        cat in ("side", "raw_bar")
+        or any(
+            kw in name_l
+            for kw in ("whole ", "for two", "tomahawk", "porterhouse", "platter", "brioche", "fries", "oysters", "tower")
+        )
+    )
+    is_signature = int(
+        dish["price_usd"] >= 46
+        or any(
+            kw in name_l
+            for kw in ("duck breast", "pacific halibut", "wagyu", "branzino", "filet mignon", "truffle risotto")
+        )
+    )
+
+    # Realistic culinary calorie estimate
+    cal_by_cat = {"starter": 320, "raw_bar": 240, "main": 610, "side": 290, "dessert": 380}
+    calories = cal_by_cat.get(cat, 450)
+    if "vegan" in tags or "sorbet" in name_l:
+        calories -= 110
+    elif any(kw in name_l for kw in ("ribeye", "wagyu", "duck", "risotto", "tart", "brioche")):
+        calories += 140
+
+    # Flavor profile & sommelier pairing (including zero-proof option)
+    if cat == "dessert":
+        flavor_profile = (
+            "bright & sweet" if any(k in name_l for k in ("citrus", "lemon", "mango", "sorbet")) else "rich & sweet"
+        )
+        pairing_note = "Sauternes or Zero-Proof Yuzu Tonic"
+    elif cat == "raw_bar" or "crudo" in name_l or "ceviche" in name_l or "tiradito" in name_l:
+        flavor_profile = "bright & delicate"
+        pairing_note = "Blanc de Blancs Champagne or Zero-Proof Verjus Spritz"
+    elif any(k in text for k in ("wood-fired", "charred", "smoky", "hearth", "ribeye", "steak", "wagyu")):
+        flavor_profile = "smoky & rich"
+        pairing_note = "Napa Valley Cabernet Sauvignon or Smoked Rosemary Zero-Proof Old Fashioned"
+    elif has_seafood:
+        flavor_profile = "delicate & coastal"
+        pairing_note = "Sonoma Coast Chardonnay or Zero-Proof Meyer Lemon Botanical"
+    elif "vegetarian" in tags or "vegan" in tags:
+        flavor_profile = "earthy & vibrant"
+        pairing_note = "Willamette Valley Pinot Noir or Zero-Proof White Tea Infusion"
+    else:
+        flavor_profile = "savory & rich"
+        pairing_note = "Côte-Rôtie Syrah or Zero-Proof Spiced Hibiscus Cooler"
+
+    return {
+        "dietary_tags": sorted(tags),
+        "spice_level": spice_level,
+        "is_kid_friendly": is_kid_friendly,
+        "is_shareable": is_shareable,
+        "is_signature": is_signature,
+        "contains_raw": contains_raw,
+        "alcohol_free": alcohol_free,
+        "calories": calories,
+        "flavor_profile": flavor_profile,
+        "pairing_note": pairing_note,
+    }
+
+
 def seed_database(
     db_path: Path | str = DEFAULT_DB_PATH,
     start_date: date | None = None,
@@ -1575,12 +1792,15 @@ def seed_database(
 
         # 4. Dishes & Dish-Ingredients
         for dish in DISHES:
+            meta = _derive_dish_categorizations(dish)
             conn.execute(
                 """
                 INSERT INTO dishes (
                     id, outlet_id, station_id, name, name_es, category, price_usd,
-                    description, description_es, dietary_tags_json, cross_contact_risk, available
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                    description, description_es, dietary_tags_json, cross_contact_risk,
+                    spice_level, is_kid_friendly, is_shareable, is_signature,
+                    contains_raw, alcohol_free, calories, flavor_profile, pairing_note, available
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     dish["id"],
@@ -1592,8 +1812,17 @@ def seed_database(
                     dish["price_usd"],
                     dish["description"],
                     dish["description_es"],
-                    json.dumps(dish["dietary_tags"]),
+                    json.dumps(meta["dietary_tags"]),
                     dish["cross_contact_risk"],
+                    meta["spice_level"],
+                    meta["is_kid_friendly"],
+                    meta["is_shareable"],
+                    meta["is_signature"],
+                    meta["contains_raw"],
+                    meta["alcohol_free"],
+                    meta["calories"],
+                    meta["flavor_profile"],
+                    meta["pairing_note"],
                 ),
             )
             for ing_id, is_hidden, removable, notes in dish["ingredients"]:
