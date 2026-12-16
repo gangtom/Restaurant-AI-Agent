@@ -1255,7 +1255,7 @@ async def synthesize_with_routed_model(
                 contents=flash_prompt,
             )
             candidate_text = (response.text or "").strip()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             logger.warning("Gemini Flash unavailable (%s); falling back to grounded formatter.", exc)
 
     # Post-Generation Deterministic Faithfulness Guardrail

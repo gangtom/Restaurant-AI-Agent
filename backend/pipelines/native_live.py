@@ -108,7 +108,7 @@ class NativeLivePipeline:
                     tool_data=tool_result.data if tool_result else {},
                     history_text=history_text,
                 )
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 logger.warning("Gemini Live unavailable (%s); using grounded fallback.", exc)
                 fallback_used = True
         else:
