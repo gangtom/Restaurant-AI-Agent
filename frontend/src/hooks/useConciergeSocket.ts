@@ -58,6 +58,8 @@ const DEFAULT_OUTLETS: OutletInfo[] = [
 
 export function useConciergeSocket() {
   const wsRef = useRef<WebSocket | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [mode, setMode] = useState<PipelineMode>("cascaded");
   const [outletId, setOutletId] = useState<string>("nyc_soho");
@@ -76,64 +78,120 @@ export function useConciergeSocket() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [fasterWhisperAvailable, setFasterWhisperAvailable] = useState(false);
 
-  const speakBrowserTTS = useCallback((text: string, language?: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-
-    // Format text for natural spoken hospitality (never read 10-digit phone numbers as billions)
-    let clean = text.replace(/\*\*/g, "");
-    clean = clean.replace(
-      /\b(?:\+?1[-.\s]?)?\(?(\d{3})\)?[-.\s]?(\d{3})[-.\s]?(\d{4})\b/g,
-      (_match, a: string, b: string, c: string) =>
-        `${a.split("").join(" ")}, ${b.split("").join(" ")}, ${c.split("").join(" ")}`
-    );
-    clean = clean
-      .replace(/\bnyc_soho\b/g, "New York SoHo")
-      .replace(/\bsf_jackson_sq\b/g, "San Francisco Jackson Square")
-      .replace(/\bchi_west_loop\b/g, "Chicago West Loop")
-      .replace(/\bmia_brickell\b/g, "Miami Brickell");
-
-    const utterance = new SpeechSynthesisUtterance(clean);
-    const isSpanish = language === "es" || language === "spanglish";
-    utterance.lang = isSpanish ? "es-US" : "en-US";
-    utterance.rate = 0.94;
-    utterance.pitch = 1.0;
-
-    // Pick a warm, natural voice (prefers macOS Enhanced/Premium & Google Neural voices)
-    const voices = window.speechSynthesis.getVoices();
-    if (voices.length > 0) {
-      const preferredNames = isSpanish
-        ? ["Paulina", "Monica", "Google español", "Marisol", "Isabela"]
-        : [
-            "Ava (Premium)",
-            "Zoe (Premium)",
-            "Samantha (Enhanced)",
-            "Serena (Premium)",
-            "Google US English",
-            "Samantha",
-            "Karen",
-            "Moira",
-            "Serena",
-          ];
-      let chosen: SpeechSynthesisVoice | undefined;
-      for (const name of preferredNames) {
-        chosen = voices.find((v) => v.name.toLowerCase().includes(name.toLowerCase()));
-        if (chosen) break;
-      }
-      if (!chosen) {
-        const prefix = isSpanish ? "es" : "en";
-        chosen = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-      }
-      if (chosen) {
-        utterance.voice = chosen;
-      }
+  const stopAudioPlayback = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
     }
-
-    utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
-    window.speechSynthesis.speak(utterance);
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
   }, []);
+
+  const playServerAudio = useCallback(
+    (audioB64: string, mimeType = "audio/wav") => {
+      if (typeof window === "undefined" || !audioB64) return;
+      stopAudioPlayback();
+      try {
+        const binary = window.atob(audioB64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        audioUrlRef.current = url;
+        const audio = new Audio(url);
+        audioRef.current = audio;
+
+        const cleanup = () => {
+          setIsSpeaking(false);
+          if (audioRef.current === audio) {
+            audioRef.current = null;
+          }
+          if (audioUrlRef.current === url) {
+            URL.revokeObjectURL(url);
+            audioUrlRef.current = null;
+          }
+        };
+
+        audio.onplay = () => setIsSpeaking(true);
+        audio.onended = cleanup;
+        audio.onerror = cleanup;
+        void audio.play().catch(cleanup);
+      } catch {
+        setIsSpeaking(false);
+      }
+    },
+    [stopAudioPlayback]
+  );
+
+  const speakBrowserTTS = useCallback(
+    (text: string, language?: string) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      stopAudioPlayback();
+
+      // Format text for natural spoken hospitality (never read 10-digit phone numbers as billions)
+      let clean = text.replace(/\*\*/g, "");
+      clean = clean.replace(
+        /\b(?:\+?1[-.\s]?)?\(?(\d{3})\)?[-.\s]?(\d{3})[-.\s]?(\d{4})\b/g,
+        (_match, a: string, b: string, c: string) =>
+          `${a.split("").join(" ")}, ${b.split("").join(" ")}, ${c.split("").join(" ")}`
+      );
+      clean = clean
+        .replace(/\bnyc_soho\b/g, "New York SoHo")
+        .replace(/\bsf_jackson_sq\b/g, "San Francisco Jackson Square")
+        .replace(/\bchi_west_loop\b/g, "Chicago West Loop")
+        .replace(/\bmia_brickell\b/g, "Miami Brickell");
+
+      const utterance = new SpeechSynthesisUtterance(clean);
+      const isSpanish = language === "es" || language === "spanglish";
+      utterance.lang = isSpanish ? "es-US" : "en-US";
+      utterance.rate = 0.94;
+      utterance.pitch = 1.0;
+
+      // Pick a warm, natural voice (prefers macOS Enhanced/Premium & Google Neural voices)
+      const voices = window.speechSynthesis.getVoices();
+      if (voices.length > 0) {
+        const preferredNames = isSpanish
+          ? ["Paulina", "Monica", "Google español", "Marisol", "Isabela"]
+          : [
+              "Ava (Premium)",
+              "Zoe (Premium)",
+              "Samantha (Enhanced)",
+              "Serena (Premium)",
+              "Google US English",
+              "Samantha",
+              "Karen",
+              "Moira",
+              "Serena",
+            ];
+        let chosen: SpeechSynthesisVoice | undefined;
+        for (const name of preferredNames) {
+          chosen = voices.find((v) => v.name.toLowerCase().includes(name.toLowerCase()));
+          if (chosen) break;
+        }
+        if (!chosen) {
+          const prefix = isSpanish ? "es" : "en";
+          chosen = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+        }
+        if (chosen) {
+          utterance.voice = chosen;
+        }
+      }
+
+      utterance.onstart = () => setIsSpeaking(true);
+      utterance.onend = () => setIsSpeaking(false);
+      utterance.onerror = () => setIsSpeaking(false);
+      window.speechSynthesis.speak(utterance);
+    },
+    [stopAudioPlayback]
+  );
 
   useEffect(() => {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -188,14 +246,13 @@ export function useConciergeSocket() {
           if (data.tts_engine === "browser_speech_fallback") {
             speakBrowserTTS(data.text, data.language);
           }
+        } else if (data.type === "assistant_audio" && data.audio_b64) {
+          playServerAudio(data.audio_b64, data.mime_type || "audio/wav");
         } else if (data.type === "telemetry" && data.payload) {
           setTelemetryFeed((prev) => [data.payload as TurnTelemetry, ...prev].slice(0, 40));
         } else if (data.type === "barge_in_ack") {
           setIsProcessing(false);
-          setIsSpeaking(false);
-          if (typeof window !== "undefined" && "speechSynthesis" in window) {
-            window.speechSynthesis.cancel();
-          }
+          stopAudioPlayback();
         }
       } catch {
         // Ignore malformed frames
@@ -203,9 +260,10 @@ export function useConciergeSocket() {
     };
 
     return () => {
+      stopAudioPlayback();
       ws.close();
     };
-  }, [speakBrowserTTS]);
+  }, [playServerAudio, speakBrowserTTS, stopAudioPlayback]);
 
   const switchMode = useCallback((nextMode: PipelineMode) => {
     setMode(nextMode);
@@ -225,9 +283,7 @@ export function useConciergeSocket() {
     (text: string) => {
       const trimmed = text.trim();
       if (!trimmed) return;
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopAudioPlayback();
       setMessages((prev) => [
         ...prev,
         {
@@ -250,17 +306,19 @@ export function useConciergeSocket() {
         );
       }
     },
-    [mode, outletId]
+    [mode, outletId, stopAudioPlayback]
   );
 
   const sendAudio = useCallback(
     (audioB64: string, mimeType: string) => {
       if (!audioB64) return;
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopAudioPlayback();
       setIsProcessing(true);
-      setAmbientStatus("Transcribing via Faster-Whisper (EN / ES auto-detect)...");
+      setAmbientStatus(
+        mode === "native"
+          ? "Speaking with Gemini 4 Live (Native Audio)..."
+          : "Transcribing via Faster-Whisper (EN / ES auto-detect)..."
+      );
       if (wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(
           JSON.stringify({
@@ -273,19 +331,16 @@ export function useConciergeSocket() {
         );
       }
     },
-    [mode, outletId]
+    [mode, outletId, stopAudioPlayback]
   );
 
   const triggerBargeIn = useCallback(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
+    stopAudioPlayback();
     setIsProcessing(false);
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "barge_in" }));
     }
-  }, []);
+  }, [stopAudioPlayback]);
 
   return {
     connected,

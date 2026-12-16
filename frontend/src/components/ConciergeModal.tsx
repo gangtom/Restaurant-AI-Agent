@@ -1,7 +1,7 @@
 import React from "react";
 import { Mic, Minus, SlidersHorizontal, X } from "lucide-react";
 import { GuestConcierge } from "./GuestConcierge";
-import type { ChatMessage, OutletInfo } from "../types";
+import type { ChatMessage, OutletInfo, PipelineMode } from "../types";
 
 interface ConciergeModalProps {
   isOpen: boolean;
@@ -10,6 +10,7 @@ interface ConciergeModalProps {
   onClose: () => void;
   onOpenGlassBox: () => void;
   connected: boolean;
+  mode?: PipelineMode;
   outlets: OutletInfo[];
   selectedOutletId: string;
   onSelectOutlet: (outletId: string) => void;
@@ -30,6 +31,7 @@ export const ConciergeModal: React.FC<ConciergeModalProps> = ({
   onClose,
   onOpenGlassBox,
   connected,
+  mode = "cascaded",
   outlets,
   selectedOutletId,
   onSelectOutlet,
@@ -146,6 +148,7 @@ export const ConciergeModal: React.FC<ConciergeModalProps> = ({
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <GuestConcierge
               embedded
+              mode={mode}
               outlets={outlets}
               selectedOutletId={selectedOutletId}
               onSelectOutlet={onSelectOutlet}

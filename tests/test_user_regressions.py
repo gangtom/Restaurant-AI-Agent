@@ -494,4 +494,253 @@ def test_exact_digit_phone_guard_fixes_slm_transposition_and_respects_edge_cases
     assert memory.last_callback["guest_contact"] == "443-412-4037"
 
 
+def test_pcm16_to_wav_bytes_produces_valid_24khz_mono_wav() -> None:
+    """Track A output audio bridge must wrap raw 24 kHz PCM16 into a valid WAV header."""
+    import io
+    import wave
+
+    from backend.pipelines.native_live import _pcm16_to_wav_bytes
+
+    pcm = b"\x00\x01\xff\x7f" * 120  # 240 PCM16 samples
+    wav_data = _pcm16_to_wav_bytes(pcm, sample_rate=24000, channels=1)
+    assert wav_data[:4] == b"RIFF"
+    assert wav_data[8:12] == b"WAVE"
+
+    with wave.open(io.BytesIO(wav_data), "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getsampwidth() == 2
+        assert wf.getframerate() == 24000
+        assert wf.readframes(wf.getnframes()) == pcm
+
+
+def test_native_live_uses_v1beta_audio_only_tools_and_emits_wav(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Track A must connect via v1beta AUDIO-only + transcriptions + all 10 tools and emit WAV."""
+    import base64
+
+    from backend.pipelines.native_live import NativeLivePipeline
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-ai-studio-key")
+    db_path = tmp_path / "native_live.db"
+    tel_path = tmp_path / "native_tel.jsonl"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+
+    client_calls: list[dict] = []
+    connect_calls: list[dict] = []
+    tool_responses_sent: list[dict] = []
+    ws_events: list[dict] = []
+
+    async def fake_ws_sender(ev: dict) -> None:
+        ws_events.append(ev)
+
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    fake_pcm = b"\x10\x00\x20\x00" * 64
+
+    server_messages = [
+        types.SimpleNamespace(
+            tool_call=types.SimpleNamespace(
+                function_calls=[
+                    types.SimpleNamespace(
+                        id="fc-1",
+                        name="check_availability",
+                        args={
+                            "outlet_id": "nyc_soho",
+                            "reservation_date": tomorrow,
+                            "start_time": "19:30",
+                            "party_size": 4,
+                        },
+                    )
+                ]
+            ),
+            server_content=None,
+        ),
+        types.SimpleNamespace(
+            tool_call=None,
+            server_content=types.SimpleNamespace(
+                input_transcription=types.SimpleNamespace(text="Do you have a table for 4 tomorrow at 7:30 PM?"),
+                output_transcription=types.SimpleNamespace(
+                    text="We would be delighted to host your party of four tomorrow evening at 7:30 PM."
+                ),
+                model_turn=types.SimpleNamespace(
+                    parts=[
+                        types.SimpleNamespace(
+                            text=None,
+                            inline_data=types.SimpleNamespace(data=fake_pcm),
+                        )
+                    ]
+                ),
+                turn_complete=True,
+            ),
+        ),
+    ]
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send_client_content(self, **kwargs):
+            pass
+
+        async def send_realtime_input(self, **kwargs):
+            pass
+
+        async def send_tool_response(self, **kwargs):
+            tool_responses_sent.append(kwargs)
+
+        async def receive(self):
+            for msg in server_messages:
+                yield msg
+
+    def fake_connect(model: str, config):
+        connect_calls.append({"model": model, "config": config})
+        return FakeSession()
+
+    def fake_client_cls(api_key: str, http_options: dict | None = None):
+        client_calls.append({"api_key": api_key, "http_options": http_options})
+        return types.SimpleNamespace(aio=types.SimpleNamespace(live=types.SimpleNamespace(connect=fake_connect)))
+
+    pipeline = NativeLivePipeline(
+        tools=ConciergeTools(db_path=db_path),
+        telemetry=TelemetryManager(tel_path),
+    )
+
+    with patch("google.genai.Client", side_effect=fake_client_cls):
+        out = asyncio.run(
+            pipeline.process_turn(
+                session_id="sess-native-ok",
+                outlet_id="nyc_soho",
+                user_text="Do you have a table for 4 tomorrow at 7:30 PM?",
+                ws_sender=fake_ws_sender,
+                memory=SessionMemory(),
+            )
+        )
+
+    assert len(client_calls) == 1
+    assert client_calls[0]["http_options"] == {"api_version": "v1beta"}
+    assert len(connect_calls) == 1
+    cfg = connect_calls[0]["config"]
+    modalities = [str(m) for m in cfg.response_modalities]
+    assert any("AUDIO" in m for m in modalities)
+    assert not any("TEXT" in m for m in modalities)
+    assert cfg.input_audio_transcription is not None
+    assert cfg.output_audio_transcription is not None
+    assert cfg.speech_config is not None
+    assert len(cfg.tools[0].function_declarations) == 10
+
+    assert len(tool_responses_sent) == 1
+    fn_resp = tool_responses_sent[0]["function_responses"][0]
+    assert fn_resp.name == "check_availability"
+    assert fn_resp.response["available"] is True
+
+    assert out["audio_b64"] is not None
+    assert base64.b64decode(out["audio_b64"])[:4] == b"RIFF"
+
+    assistant_text_ev = next(e for e in ws_events if e["type"] == "assistant_text")
+    assert assistant_text_ev["tts_engine"] == "gemini_live_native"
+    assistant_audio_ev = next(e for e in ws_events if e["type"] == "assistant_audio")
+    assert assistant_audio_ev["mime_type"] == "audio/wav"
+    assert ws_events[-1]["type"] == "telemetry"
+    assert ws_events[-1]["payload"]["mode"] == "native"
+    assert ws_events[-1]["payload"]["fallback_used"] is False
+
+
+def test_native_live_rule2_allergen_safety_net_blocks_unverified_audio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule #2: If Gemini Live skips ontology tools on an allergen trap, override text & drop audio."""
+    from backend.pipelines.native_live import NativeLivePipeline
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-ai-studio-key")
+    db_path = tmp_path / "native_safety.db"
+    tel_path = tmp_path / "native_safety_tel.jsonl"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+
+    ws_events: list[dict] = []
+
+    async def fake_ws_sender(ev: dict) -> None:
+        ws_events.append(ev)
+
+    # Simulate Gemini Live answering from parametric memory without calling check_dish_safety!
+    unsafe_messages = [
+        types.SimpleNamespace(
+            tool_call=None,
+            server_content=types.SimpleNamespace(
+                input_transcription=None,
+                output_transcription=types.SimpleNamespace(
+                    text="Sure, our Hand-Cut Duck Fat Fries are just potatoes and duck fat, totally safe!"
+                ),
+                model_turn=types.SimpleNamespace(
+                    parts=[
+                        types.SimpleNamespace(
+                            text=None,
+                            inline_data=types.SimpleNamespace(data=b"\x01\x02" * 64),
+                        )
+                    ]
+                ),
+                turn_complete=True,
+            ),
+        )
+    ]
+
+    class FakeUnsafeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send_client_content(self, **kwargs):
+            pass
+
+        async def send_realtime_input(self, **kwargs):
+            pass
+
+        async def receive(self):
+            for msg in unsafe_messages:
+                yield msg
+
+    def fake_client_cls(api_key: str, http_options: dict | None = None):
+        return types.SimpleNamespace(
+            aio=types.SimpleNamespace(
+                live=types.SimpleNamespace(connect=lambda **kwargs: FakeUnsafeSession())
+            )
+        )
+
+    pipeline = NativeLivePipeline(
+        tools=ConciergeTools(db_path=db_path),
+        telemetry=TelemetryManager(tel_path),
+    )
+
+    with patch("google.genai.Client", side_effect=fake_client_cls):
+        out = asyncio.run(
+            pipeline.process_turn(
+                session_id="sess-native-safety",
+                outlet_id="chi_west_loop",
+                user_text="Are the Hand-Cut Duck Fat Fries safe for a shellfish allergy in Chicago?",
+                ws_sender=fake_ws_sender,
+                memory=SessionMemory(),
+            )
+        )
+
+    # Audio MUST be dropped and reply overridden with deterministic Rule #2 abstention & escalation
+    assert out["audio_b64"] is None
+    assert "cannot recommend" in out["reply"].lower()
+    assert not any(e["type"] == "assistant_audio" for e in ws_events)
+    assert any(e["type"] == "safety_escalation" for e in ws_events)
+
+    assistant_text_ev = next(e for e in ws_events if e["type"] == "assistant_text")
+    assert assistant_text_ev["tts_engine"] == "browser_speech_fallback"
+
+    tel = ws_events[-1]["payload"]
+    assert ws_events[-1]["type"] == "telemetry"
+    assert tel["safety_verdict"] == "ABSTAIN_HIGH_CROSS_CONTACT"
+    assert tel["escalate_to_host"] is True
+    assert "station:chi_shared_fryer" in tel["ontology_nodes_visited"]
+
+
+
 

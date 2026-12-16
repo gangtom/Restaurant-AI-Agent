@@ -98,6 +98,7 @@ def create_app(
                 "outlet_id": active_outlet,
                 "outlets": tools.list_outlets(),
                 "faster_whisper_available": cascaded_pipeline.stt.is_available,
+                "gemini_api_configured": bool(os.getenv("GEMINI_API_KEY")),
             }
         )
 

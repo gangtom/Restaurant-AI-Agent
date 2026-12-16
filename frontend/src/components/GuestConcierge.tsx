@@ -9,7 +9,7 @@ import {
   Sparkles,
   VolumeX,
 } from "lucide-react";
-import type { ChatMessage, OutletInfo } from "../types";
+import type { ChatMessage, OutletInfo, PipelineMode } from "../types";
 
 interface GuestConciergeProps {
   outlets: OutletInfo[];
@@ -20,6 +20,7 @@ interface GuestConciergeProps {
   isProcessing: boolean;
   isSpeaking: boolean;
   fasterWhisperAvailable: boolean;
+  mode?: PipelineMode;
   onSendText: (text: string) => void;
   onSendAudio: (audioB64: string, mimeType: string) => void;
   onBargeIn: () => void;
@@ -70,6 +71,7 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
   isProcessing,
   isSpeaking,
   fasterWhisperAvailable,
+  mode = "cascaded",
   onSendText,
   onSendAudio,
   onBargeIn,
@@ -212,7 +214,11 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
 
       mediaRecorderRef.current = recorder;
       setIsListening(true);
-      setLiveTranscript("Recording for Faster-Whisper (auto-detects EN / ES / Spanglish)…");
+      setLiveTranscript(
+        mode === "native"
+          ? "Recording for Gemini 4 Live (Native Audio)…"
+          : "Recording for Faster-Whisper (auto-detects EN / ES / Spanglish)…"
+      );
       recorder.start();
       vadRafRef.current = window.requestAnimationFrame(monitorVolume);
     } catch {
@@ -225,8 +231,8 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
       onBargeIn();
     }
 
-    // Primary Path: Stream raw audio to backend Faster-Whisper (true EN/ES/Spanglish auto-detect)
-    if (fasterWhisperAvailable && typeof MediaRecorder !== "undefined") {
+    // Primary Path: Stream raw audio to backend (Gemini 4 Live in Native mode, or Faster-Whisper in Cascaded mode)
+    if ((mode === "native" || fasterWhisperAvailable) && typeof MediaRecorder !== "undefined") {
       if (isListening) {
         stopMediaCapture();
         return;

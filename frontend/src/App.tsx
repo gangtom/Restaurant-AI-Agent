@@ -79,6 +79,7 @@ export const App: React.FC = () => {
         onClose={handleCollapseConcierge}
         onOpenGlassBox={() => setDrawerOpen(true)}
         connected={connected}
+        mode={mode}
         outlets={outlets}
         selectedOutletId={outletId}
         onSelectOutlet={selectOutlet}
