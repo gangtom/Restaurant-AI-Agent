@@ -24,6 +24,7 @@ from typing import Any
 
 from backend.router import (
     IntentRouter,
+    extract_single_us_phone,
     synthesize_with_routed_model,
     try_ollama_native_tool_call,
 )
@@ -331,6 +332,13 @@ class CascadedPipeline:
         # 3. Deterministic Tool Execution (Ontology Graph / Atomic SQLite Booking)
         tool_result = None
         if decision.tool_name:
+            # Exact-digit fidelity guard: if the guest's current message contains exactly one
+            # unambiguous 10-digit US phone span (e.g. "4-4-3-4-1-2-4-0-3-7"), prevent SLM
+            # digit-copying typos like "444-341-2403" while never overriding multi-number turns.
+            if decision.tool_name == "request_host_callback":
+                exact_phone = extract_single_us_phone(transcript)
+                if exact_phone:
+                    decision.tool_args["guest_contact"] = exact_phone
             tool_result = self.tools.execute(decision.tool_name, decision.tool_args)
             if memory is not None:
                 memory.update_from_tool_result(

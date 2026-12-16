@@ -969,6 +969,27 @@ KNOWN_TOOL_NAMES = frozenset(
 )
 
 
+def extract_single_us_phone(text: str) -> str | None:
+    """Extract a formatted XXX-XXX-XXXX phone number ONLY when the text contains exactly one
+    unambiguous contiguous 10-digit (or 1+10-digit) US phone span.
+
+    Handles hyphenated/spaced Whisper digits like '4-4-3-4-1-2-4-0-3-7' even when times
+    like '13-30' appear elsewhere in the sentence, while returning None on multi-number
+    corrections or international numbers to prevent false overrides.
+    """
+    candidates: list[str] = []
+    for match in re.finditer(r"(?<!\d)\+?1?[\s().-]*\d(?:[\s().-]*\d){9,13}(?!\d)", text):
+        span = match.group(0)
+        digits = "".join(ch for ch in span if ch.isdigit())
+        if len(digits) == 10:
+            candidates.append(f"{digits[:3]}-{digits[3:6]}-{digits[6:]}")
+        elif len(digits) == 11 and digits.startswith("1"):
+            candidates.append(f"{digits[1:4]}-{digits[4:7]}-{digits[7:]}")
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
 def _looks_like_tool_json(text: str) -> bool:
     stripped = text.strip()
     if stripped.startswith(("{", "```")):

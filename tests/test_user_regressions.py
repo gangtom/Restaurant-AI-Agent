@@ -436,3 +436,62 @@ def test_browse_menu_filters_by_spice_kid_friendly_raw_alcohol_and_returns_pairi
         assert dish["spice_level"] == "none"
 
 
+def test_exact_digit_phone_guard_fixes_slm_transposition_and_respects_edge_cases(
+    tmp_path: Path,
+) -> None:
+    """Regression: 4-4-3-4-1-2-4-0-3-7 with 13-30 in same turn must never become 444-341-2403."""
+    from backend.router import extract_single_us_phone
+
+    # 1. Exact user turn with hyphenated digits + time '13-30' in same sentence
+    assert (
+        extract_single_us_phone(
+            "Yeah, it's 4-4-3-4-1-2-4-0-3-7, and 13-30 is the appropriate time tomorrow."
+        )
+        == "443-412-4037"
+    )
+
+    # 2. Two phone numbers in one sentence -> must return None (no false override)
+    assert (
+        extract_single_us_phone("Don't call 444-341-2403, call 443-412-4037 instead.")
+        is None
+    )
+
+    # 3. International 12-digit number -> must return None (no truncation)
+    assert extract_single_us_phone("Reach me at +44 20 7946 0958 please.") is None
+
+    # 4. End-to-end CascadedPipeline overrides SLM's transposed '444-341-2403' with '443-412-4037'
+    db_path = tmp_path / "phone_guard.db"
+    tel_path = tmp_path / "tel.jsonl"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+    pipeline = CascadedPipeline(tools=ConciergeTools(db_path=db_path), telemetry=TelemetryManager(tel_path))
+    memory = SessionMemory()
+
+    with patch(
+        "backend.pipelines.cascaded.try_ollama_native_tool_call",
+        new=AsyncMock(
+            return_value=(
+                "request_host_callback",
+                {
+                    "outlet_id": "nyc_soho",
+                    "guest_contact": "444-341-2403",  # simulated SLM digit typo
+                    "reason": "Vegetarian menu options tomorrow at 13:30",
+                },
+            )
+        ),
+    ):
+        out = asyncio.run(
+            pipeline.process_turn(
+                session_id="sess-phone",
+                outlet_id="nyc_soho",
+                user_text="Yeah, it's 4-4-3-4-1-2-4-0-3-7, and 13-30 is the appropriate time tomorrow.",
+                memory=memory,
+            )
+        )
+
+    assert "443-412-4037" in out["reply"]
+    assert "444-341-2403" not in out["reply"]
+    assert memory.last_callback is not None
+    assert memory.last_callback["guest_contact"] == "443-412-4037"
+
+
+
