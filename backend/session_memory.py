@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-MAX_HISTORY_TURNS = 10
+MAX_HISTORY_TURNS = 12
 
 
 @dataclass
@@ -23,6 +23,7 @@ class SessionMemory:
     severity: str = "standard"
     pending_booking: dict[str, Any] = field(default_factory=dict)
     last_confirmation_code: str | None = None
+    last_callback: dict[str, str] | None = None
 
     def add_turn(self, user_text: str, assistant_text: str) -> None:
         if user_text.strip():
@@ -33,7 +34,7 @@ class SessionMemory:
         if len(self.history) > max_entries:
             self.history = self.history[-max_entries:]
 
-    def format_history(self, max_turns: int = 6) -> str:
+    def format_history(self, max_turns: int = 8) -> str:
         if not self.history:
             return ""
         recent = self.history[-(max_turns * 2) :]
@@ -83,3 +84,10 @@ class SessionMemory:
 
         if tool_name == "cancel_reservation" and tool_data.get("success"):
             self.last_confirmation_code = None
+
+        if tool_name == "request_host_callback" and tool_data.get("success"):
+            self.last_callback = {
+                "outlet_id": str(tool_args.get("outlet_id") or self.last_outlet_id),
+                "guest_contact": str(tool_data.get("guest_contact", "")),
+                "reason": str(tool_data.get("reason", "")),
+            }

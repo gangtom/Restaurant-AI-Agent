@@ -55,7 +55,7 @@ def test_default_seeded_database_structure() -> None:
             inv_days = conn.execute(
                 "SELECT COUNT(*) FROM inventory_dates WHERE outlet_id = ?", (outlet_id,)
             ).fetchone()[0]
-            assert inv_days == 7, f"{outlet_id} has {inv_days} inventory days (expected 7)"
+            assert inv_days >= 60, f"{outlet_id} has {inv_days} inventory days (expected >= 60)"
     finally:
         conn.close()
 

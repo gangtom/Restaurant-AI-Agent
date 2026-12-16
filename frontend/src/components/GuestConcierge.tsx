@@ -418,101 +418,104 @@ export const GuestConcierge: React.FC<GuestConciergeProps> = ({
         </header>
       )}
 
-      {/* Center Stage: Voice Waveform + Live Ambient Status + Conversation */}
+      {/* Sticky Voice Mic, Waveform & Ambient Status Bar (always visible without scrolling) */}
+      <div
+        className={`shrink-0 border-b border-[#E7E2DA] bg-white/92 backdrop-blur-sm ${
+          embedded ? "px-4 py-3" : "px-6 py-4 md:px-12"
+        }`}
+      >
+        <div className={embedded ? "" : "mx-auto max-w-4xl"}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                id="concierge-mic-btn"
+                type="button"
+                onClick={toggleMicrophone}
+                aria-label={isListening ? "Stop listening" : "Speak to concierge"}
+                className={`flex shrink-0 items-center justify-center rounded-full border transition-all ${
+                  embedded ? "h-10 w-10" : "h-12 w-12"
+                } ${
+                  isListening
+                    ? "border-[#B08D57] bg-[#B08D57] text-white shadow-md"
+                    : "border-[#B08D57]/50 bg-[#FAF8F5] text-[#1C1917] hover:border-[#B08D57] hover:bg-[#F4EFE6]"
+                }`}
+              >
+                {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </button>
+              <div>
+                <p className={`font-serif text-[#1C1917] ${embedded ? "text-base" : "text-lg"}`}>
+                  {isListening
+                    ? "Listening…"
+                    : isProcessing
+                      ? "Consulting the dining room…"
+                      : isSpeaking
+                        ? "Concierge speaking…"
+                        : "Tap to speak"}
+                </p>
+                <p className="text-[11px] text-[#78716C]">
+                  English, Spanish, or Spanglish
+                </p>
+              </div>
+            </div>
+
+            {/* Animated Waveform */}
+            <div className="flex items-center gap-2">
+              <div className="flex h-9 items-center gap-[3px]" aria-hidden="true">
+                {(embedded ? WAVE_BAR_HEIGHTS.slice(0, 9) : WAVE_BAR_HEIGHTS).map((height, idx) => (
+                  <span
+                    key={idx}
+                    style={{
+                      height: `${
+                        waveformActive
+                          ? embedded
+                            ? Math.round(height * 0.72)
+                            : height
+                          : Math.max(7, Math.round(height * 0.28))
+                      }px`,
+                      animationDelay: `${idx * 90}ms`,
+                    }}
+                    className={`w-[3px] rounded-full transition-all duration-300 ${
+                      waveformActive ? "wave-bar bg-[#B08D57]" : "bg-[#D6CFC5]"
+                    }`}
+                  />
+                ))}
+              </div>
+              {(isSpeaking || isProcessing) && (
+                <button
+                  type="button"
+                  onClick={onBargeIn}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#E7E2DA] bg-[#FAF8F5] px-2.5 py-1 text-[11px] text-[#57534E] hover:border-[#B08D57] hover:text-[#1C1917]"
+                >
+                  <VolumeX className="h-3 w-3" />
+                  Stop
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Live Ambient Status / Interim Speech Preview Card */}
+          {(isListening || ambientStatus) && (
+            <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-[#B08D57]/25 bg-[#F4EFE6]/75 px-3 py-1.5 text-[11px] text-[#44403C]">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#B08D57]" />
+              <span className="italic">
+                {isListening
+                  ? liveTranscript
+                    ? `Hearing: "${liveTranscript}" (pause to send)`
+                    : "Listening… speak naturally and pause when finished."
+                  : ambientStatus}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Scrollable Conversation Thread */}
       <div
         className={`editorial-scroll flex-1 overflow-y-auto ${
           embedded ? "px-4 py-4" : "px-6 py-6 md:px-12"
         }`}
       >
         <div className={`mx-auto flex flex-col ${embedded ? "gap-4" : "max-w-4xl gap-6"}`}>
-          {/* Minimalist Voice Waveform & Mic Card */}
-          <section
-            className={`rounded-2xl border border-[#E7E2DA] bg-white/85 shadow-[0_2px_16px_rgba(28,25,23,0.03)] ${
-              embedded ? "px-4 py-3.5" : "px-6 py-5"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <button
-                  id="concierge-mic-btn"
-                  type="button"
-                  onClick={toggleMicrophone}
-                  aria-label={isListening ? "Stop listening" : "Speak to concierge"}
-                  className={`flex shrink-0 items-center justify-center rounded-full border transition-all ${
-                    embedded ? "h-10 w-10" : "h-12 w-12"
-                  } ${
-                    isListening
-                      ? "border-[#B08D57] bg-[#B08D57] text-white shadow-md"
-                      : "border-[#B08D57]/50 bg-[#FAF8F5] text-[#1C1917] hover:border-[#B08D57] hover:bg-[#F4EFE6]"
-                  }`}
-                >
-                  {isListening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                </button>
-                <div>
-                  <p className={`font-serif text-[#1C1917] ${embedded ? "text-base" : "text-lg"}`}>
-                    {isListening
-                      ? "Listening…"
-                      : isProcessing
-                        ? "Consulting the dining room…"
-                        : isSpeaking
-                          ? "Concierge speaking…"
-                          : "Tap to speak"}
-                  </p>
-                  <p className="text-[11px] text-[#78716C]">
-                    English, Spanish, or Spanglish
-                  </p>
-                </div>
-              </div>
-
-              {/* Animated Waveform */}
-              <div className="flex items-center gap-2">
-                <div className="flex h-9 items-center gap-[3px]" aria-hidden="true">
-                  {(embedded ? WAVE_BAR_HEIGHTS.slice(0, 9) : WAVE_BAR_HEIGHTS).map((height, idx) => (
-                    <span
-                      key={idx}
-                      style={{
-                        height: `${
-                          waveformActive
-                            ? embedded
-                              ? Math.round(height * 0.72)
-                              : height
-                            : Math.max(7, Math.round(height * 0.28))
-                        }px`,
-                        animationDelay: `${idx * 90}ms`,
-                      }}
-                      className={`w-[3px] rounded-full transition-all duration-300 ${
-                        waveformActive ? "wave-bar bg-[#B08D57]" : "bg-[#D6CFC5]"
-                      }`}
-                    />
-                  ))}
-                </div>
-                {(isSpeaking || isProcessing) && (
-                  <button
-                    type="button"
-                    onClick={onBargeIn}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#E7E2DA] bg-[#FAF8F5] px-2.5 py-1 text-[11px] text-[#57534E] hover:border-[#B08D57] hover:text-[#1C1917]"
-                  >
-                    <VolumeX className="h-3 w-3" />
-                    Stop
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Live Ambient Status / Interim Speech Preview Card */}
-            {(isListening || ambientStatus) && (
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-[#B08D57]/25 bg-[#F4EFE6]/75 px-3 py-2 text-[11px] text-[#44403C]">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#B08D57]" />
-                <span className="italic">
-                  {isListening
-                    ? liveTranscript
-                      ? `Hearing: "${liveTranscript}" (pause to send)`
-                      : "Listening… speak naturally and pause when finished."
-                    : ambientStatus}
-                </span>
-              </div>
-            )}
-          </section>
 
           {/* Conversation Transcript */}
           <section className="flex flex-col gap-3">

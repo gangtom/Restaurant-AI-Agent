@@ -66,7 +66,7 @@ export function useConciergeSocket() {
     {
       id: "welcome",
       role: "concierge",
-      text: "Good evening, and welcome to Mercer & Vine Hospitality. I can assist you in English or Spanish with our menus, culinary allergen verification, or table reservations across New York, San Francisco, Chicago, and Miami.",
+      text: "Good evening, and welcome to Mercer & Vine. I would be delighted to help you in English or Spanish with reservations up to two months ahead, menus, or allergen guidance across New York, San Francisco, Chicago, and Miami.",
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     },
   ]);
@@ -79,10 +79,56 @@ export function useConciergeSocket() {
   const speakBrowserTTS = useCallback((text: string, language?: string) => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
-    const clean = text.replace(/\*\*/g, "");
+
+    // Format text for natural spoken hospitality (never read 10-digit phone numbers as billions)
+    let clean = text.replace(/\*\*/g, "");
+    clean = clean.replace(
+      /\b(?:\+?1[-.\s]?)?\(?(\d{3})\)?[-.\s]?(\d{3})[-.\s]?(\d{4})\b/g,
+      (_match, a: string, b: string, c: string) =>
+        `${a.split("").join(" ")}, ${b.split("").join(" ")}, ${c.split("").join(" ")}`
+    );
+    clean = clean
+      .replace(/\bnyc_soho\b/g, "New York SoHo")
+      .replace(/\bsf_jackson_sq\b/g, "San Francisco Jackson Square")
+      .replace(/\bchi_west_loop\b/g, "Chicago West Loop")
+      .replace(/\bmia_brickell\b/g, "Miami Brickell");
+
     const utterance = new SpeechSynthesisUtterance(clean);
-    utterance.lang = language === "es" || language === "spanglish" ? "es-US" : "en-US";
-    utterance.rate = 0.98;
+    const isSpanish = language === "es" || language === "spanglish";
+    utterance.lang = isSpanish ? "es-US" : "en-US";
+    utterance.rate = 0.94;
+    utterance.pitch = 1.0;
+
+    // Pick a warm, natural voice (prefers macOS Enhanced/Premium & Google Neural voices)
+    const voices = window.speechSynthesis.getVoices();
+    if (voices.length > 0) {
+      const preferredNames = isSpanish
+        ? ["Paulina", "Monica", "Google español", "Marisol", "Isabela"]
+        : [
+            "Ava (Premium)",
+            "Zoe (Premium)",
+            "Samantha (Enhanced)",
+            "Serena (Premium)",
+            "Google US English",
+            "Samantha",
+            "Karen",
+            "Moira",
+            "Serena",
+          ];
+      let chosen: SpeechSynthesisVoice | undefined;
+      for (const name of preferredNames) {
+        chosen = voices.find((v) => v.name.toLowerCase().includes(name.toLowerCase()));
+        if (chosen) break;
+      }
+      if (!chosen) {
+        const prefix = isSpanish ? "es" : "en";
+        chosen = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
+      }
+      if (chosen) {
+        utterance.voice = chosen;
+      }
+    }
+
     utterance.onstart = () => setIsSpeaking(true);
     utterance.onend = () => setIsSpeaking(false);
     utterance.onerror = () => setIsSpeaking(false);

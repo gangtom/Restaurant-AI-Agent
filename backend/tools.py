@@ -357,8 +357,17 @@ class ConciergeTools:
             )
 
         if tool_name == "request_host_callback":
-            guest_contact = _safe_str(args.get("guest_contact"), "")
-            reason = _safe_str(args.get("reason"), "Special dining request")
+            raw_contact = _safe_str(args.get("guest_contact"), "")
+            # Normalize 10-digit / 11-digit US phone numbers to XXX-XXX-XXXX so TTS never reads billions
+            digits_only = "".join(ch for ch in raw_contact if ch.isdigit())
+            if "@" not in raw_contact and len(digits_only) == 10:
+                guest_contact = f"{digits_only[:3]}-{digits_only[3:6]}-{digits_only[6:]}"
+            elif "@" not in raw_contact and len(digits_only) == 11 and digits_only.startswith("1"):
+                guest_contact = f"{digits_only[1:4]}-{digits_only[4:7]}-{digits_only[7:]}"
+            else:
+                guest_contact = raw_contact
+
+            reason = _safe_str(args.get("reason"), "your dining plans").rstrip(".")
             policy = self.booking.get_outlet_policy(outlet_id)
             rest_phone = policy.phone if policy else ""
             elapsed = (time.perf_counter() - t0) * 1000.0
@@ -370,8 +379,8 @@ class ConciergeTools:
                         "needs_contact": True,
                         "restaurant_phone": rest_phone,
                         "message": (
-                            f"I'd be happy to arrange a callback from our {outlet_label} host desk. "
-                            "Could you please share your phone number or email address so they can reach you?"
+                            f"I would be delighted to arrange a personal call from our {outlet_label} host desk. "
+                            "Whenever you're ready, what is the best phone number or email for them to reach you?"
                         ),
                     },
                     ambient_status=f"Preparing host callback request · {outlet_label}...",
@@ -387,8 +396,8 @@ class ConciergeTools:
                     "reason": reason,
                     "restaurant_phone": rest_phone,
                     "message": (
-                        f"I've logged a callback request for our {outlet_label} host desk to reach you at "
-                        f"{guest_contact} regarding: {reason}."
+                        f"Of course — I've arranged for our {outlet_label} host desk to call {guest_contact} "
+                        f"regarding {reason}."
                     ),
                 },
                 ambient_status=f"Notifying {outlet_label} host desk for callback...",

@@ -1519,7 +1519,7 @@ def build_tables() -> list[tuple[str, str, str, str, int, int, int]]:
 def seed_database(
     db_path: Path | str = DEFAULT_DB_PATH,
     start_date: date | None = None,
-    days: int = 7,
+    days: int = 60,
 ) -> dict[str, int]:
     """Create and populate the Mercer & Vine SQLite database idempotently."""
     db_path = Path(db_path)
@@ -1693,8 +1693,8 @@ def seed_database(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed Mercer & Vine Hospitality SQLite database.")
     parser.add_argument("--db-path", type=Path, default=DEFAULT_DB_PATH, help="Output SQLite DB path")
-    parser.add_argument("--start-date", type=str, default=None, help="YYYY-MM-DD start date for 7-day inventory")
-    parser.add_argument("--days", type=int, default=7, help="Number of inventory days to seed")
+    parser.add_argument("--start-date", type=str, default=None, help="YYYY-MM-DD start date for 60-day inventory")
+    parser.add_argument("--days", type=int, default=60, help="Number of inventory days to seed (default: 60)")
     args = parser.parse_args()
 
     parsed_date = date.fromisoformat(args.start_date) if args.start_date else None

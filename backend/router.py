@@ -1005,6 +1005,7 @@ async def try_ollama_native_tool_call(
       - None if Ollama is unavailable or leaked unparseable JSON
     """
     today = date.today()
+    booking_window_end = (today + timedelta(days=59)).isoformat()
     calendar_map = ", ".join(
         f"{(today + timedelta(days=i)).strftime('%a')}={(today + timedelta(days=i)).isoformat()}"
         for i in range(7)
@@ -1012,12 +1013,18 @@ async def try_ollama_native_tool_call(
     code_hint = (
         f"Active confirmation code in session: {memory.last_confirmation_code}."
         if memory and memory.last_confirmation_code
-        else "No active confirmation code in session yet."
+        else "No active table reservation confirmation code in session yet."
     )
     allergen_hint = (
         f"Remembered guest allergens: {memory.active_allergens} (severity={memory.severity})."
         if memory and memory.active_allergens
         else "No allergens recorded yet."
+    )
+    callback_hint = (
+        f"Active host callback ALREADY scheduled in session: contact={memory.last_callback['guest_contact']}, "
+        f"outlet={memory.last_callback['outlet_id']}, reason='{memory.last_callback['reason']}'."
+        if memory and memory.last_callback
+        else "No host callback scheduled yet."
     )
     outlet_desc = outlet_summary or outlet_id
     if language == "es":
@@ -1030,15 +1037,22 @@ async def try_ollama_native_tool_call(
     sys_msg = (
         f"You are the Mercer & Vine Hospitality Voice Concierge for {outlet_desc} "
         f"(outlet_id={outlet_id}, timezone={outlet_tz}). "
-        f"Upcoming 7-day calendar: {calendar_map}. {code_hint} {allergen_hint} "
-        "WHEN TO CALL A TOOL: Call a tool ONLY when the guest asks about reservations, availability, "
-        "allergens/dietary safety, host callbacks, or specific restaurant policies (hours, dress code, "
-        "valet, corkage, cuisine, address, private dining). "
-        "WHEN NOT TO CALL A TOOL: For casual greetings ('Hello, how are you?'), small talk, "
-        "thank-yous, or conversational/meta questions ('What did I just ask?'), do NOT call any tool — "
+        f"Today is {today.strftime('%A')}, {today.isoformat()}. "
+        f"Reservations are open up to 60 days (2 months) in advance (through {booking_window_end}). "
+        f"Upcoming 7-day calendar: {calendar_map}. "
+        f"{code_hint} {callback_hint} {allergen_hint} "
+        "TONE & VOICE: Speak with the warmth, grace, and unhurried poise of a Michelin-starred Maître D'. "
+        "Be gentle, reassuring, and never defensive, abrupt, overly assertive, or bureaucratic "
+        "(avoid robotic phrases like 'I apologize for any confusion', 'in our records', or 'I do not have the ability'). "
+        "Always format US phone numbers cleanly as XXX-XXX-XXXX (never an unbroken 10-digit number). "
+        "WHEN TO CALL A TOOL: Call a tool when checking availability, booking/modifying/canceling tables, "
+        "verifying allergens, logging or updating a host callback (including when the guest corrects their callback phone number), "
+        "or looking up outlet policies. "
+        "WHEN NOT TO CALL A TOOL: For greetings, small talk, summaries of what we already did, "
+        "or confirming an already-scheduled callback from session state above, do NOT call get_reservation — "
         f"reply warmly and naturally in 1-2 concise sentences. {lang_rule} "
         "NEVER output raw JSON or tool syntax in plain text. "
-        "When calling a tool: use the 7-day calendar map for exact YYYY-MM-DD dates and 24-hour HH:MM times; "
+        "When calling a tool: pass exact YYYY-MM-DD dates and 24-hour HH:MM times; "
         "do NOT invent missing dates, times, party sizes, or phone numbers (omit or pass null); "
         "respect negations ('not at 17:30' means do NOT pass 17:30); "
         "NEVER call create_reservation for read-only questions; "
@@ -1046,7 +1060,7 @@ async def try_ollama_native_tool_call(
     )
     messages: list[dict[str, Any]] = [{"role": "system", "content": sys_msg}]
     if memory:
-        for entry in memory.history[-6:]:
+        for entry in memory.history[-16:]:
             role = "user" if entry["role"] == "guest" else "assistant"
             messages.append({"role": role, "content": entry["text"]})
     messages.append({"role": "user", "content": user_text})
@@ -1168,10 +1182,12 @@ async def synthesize_with_routed_model(
     system_prompt = (
         "You are the Mercer & Vine Hospitality Voice Concierge. "
         f"{lang_instruction} "
-        "Reply warmly in 1-2 concise sentences. "
+        "Speak with the warmth, grace, and unhurried poise of a fine-dining Maître D' in 1-2 concise sentences. "
+        "Be gentle and gracious — never defensive, abrupt, or robotic. "
+        "Format US phone numbers cleanly as XXX-XXX-XXXX. "
         "State ONLY verified facts, times, dates, confirmation codes, and error reasons from TOOL_RESULT. "
         "If TOOL_RESULT has success=false or available=false, NEVER claim a table was booked or is available. "
-        "If TOOL_RESULT has needs_contact=true, politely ask for the guest's phone number or email. "
+        "If TOOL_RESULT has needs_contact=true, gently ask for the guest's phone number or email. "
         "Never invent excuses, hotels, messaging systems, or times not in TOOL_RESULT. "
         "Output ONLY the spoken concierge reply with no speaker prefixes."
     )
@@ -1188,7 +1204,7 @@ async def synthesize_with_routed_model(
         try:
             chat_messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
             if memory:
-                for entry in memory.history[-6:]:
+                for entry in memory.history[-16:]:
                     role = "user" if entry["role"] == "guest" else "assistant"
                     chat_messages.append({"role": role, "content": entry["text"]})
             chat_messages.append({"role": "user", "content": user_payload})
