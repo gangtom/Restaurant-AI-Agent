@@ -328,3 +328,49 @@ def test_pyav_decoder_does_not_pass_removed_metadata_errors_kwarg(
     assert len(pcm) == 2
     assert pcm.dtype == np.float32
     assert open_kwargs_seen == [{"mode": "r"}]
+
+
+def test_whisper_retranscribes_as_english_when_hindi_or_garbled_detected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: Indian dish names ('paneer butter masala') must not output Hindi or '???'."""
+    import base64
+
+    import numpy as np
+
+    from backend.pipelines.cascaded import LocalSTTAdapter
+
+    calls: list[dict] = []
+
+    class FakeModel:
+        def transcribe(self, audio_np, **kwargs):
+            calls.append(kwargs)
+            if kwargs.get("language") == "en":
+                return (
+                    [types.SimpleNamespace(text="Can the chef make paneer butter masala?")],
+                    types.SimpleNamespace(language="en"),
+                )
+            # First unconstrained pass misdetects Hindi and emits Devanagari / garbled text
+            return (
+                [types.SimpleNamespace(text="क्या शेफ पनीर बटर मसाला बना सकता है ???")],
+                types.SimpleNamespace(language="hi"),
+            )
+
+    monkeypatch.setattr(
+        "backend.pipelines.cascaded._decode_audio_to_16k_float32",
+        lambda _p: np.zeros(1600, dtype=np.float32),
+    )
+
+    adapter = LocalSTTAdapter()
+    adapter._available = True
+    adapter._model = FakeModel()
+
+    # Patch faster_whisper import inside transcribe()
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeModel))
+
+    text, _ms = adapter.transcribe(base64.b64encode(b"fake").decode("ascii"), mime_type="audio/webm")
+    assert text == "Can the chef make paneer butter masala?"
+    assert len(calls) == 2
+    assert "language" not in calls[0]
+    assert calls[1]["language"] == "en"
+

@@ -105,6 +105,17 @@ class LocalSTTAdapter:
                 self._available = False
         return self._available
 
+    @staticmethod
+    def _has_non_latin_or_garbled(text: str) -> bool:
+        """Detect non-Latin scripts (Devanagari/CJK/Arabic) or garbled '???' tokens."""
+        if not text:
+            return False
+        if "???" in text or "\ufffd" in text:
+            return True
+        # Reject non-Latin alphabetic scripts (Devanagari, CJK, Arabic, etc.) while keeping EN/ES accents & punctuation
+        non_latin = sum(1 for ch in text if ch.isalpha() and ord(ch) > 0x024F)
+        return non_latin > 0
+
     def transcribe(self, audio_b64: str, mime_type: str = "audio/webm") -> tuple[str, float]:
         t0 = time.perf_counter()
         if not self.is_available:
@@ -124,6 +135,12 @@ class LocalSTTAdapter:
         elif "ogg" in lower_mime:
             suffix = ".ogg"
 
+        # Domain prompt biases Whisper toward Latin-script English & Spanish hospitality vocabulary
+        initial_prompt = (
+            "Mercer & Vine Hospitality concierge in New York SoHo, San Francisco Jackson Square, "
+            "Chicago West Loop, and Miami Brickell. Reservations, menus, allergens, English y Español."
+        )
+
         raw = base64.b64decode(audio_b64)
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmp:
             tmp.write(raw)
@@ -131,8 +148,25 @@ class LocalSTTAdapter:
             audio_np = _decode_audio_to_16k_float32(tmp.name)
             if len(audio_np) == 0:
                 return "", round((time.perf_counter() - t0) * 1000.0, 2)
-            segments, _ = self._model.transcribe(audio_np, vad_filter=True)
+            segments, info = self._model.transcribe(
+                audio_np,
+                vad_filter=True,
+                initial_prompt=initial_prompt,
+            )
             text = " ".join(seg.text.strip() for seg in segments).strip()
+
+            # PRD §6: Only English ('en') and Spanish ('es') are supported in v1.
+            # If Whisper misdetects Hindi/Urdu/etc. (e.g. from dish names like "paneer butter masala")
+            # or outputs non-Latin / garbled '???' characters, re-transcribe explicitly in English.
+            detected_lang = getattr(info, "language", "en") if info is not None else "en"
+            if detected_lang not in ("en", "es") or self._has_non_latin_or_garbled(text):
+                en_segments, _ = self._model.transcribe(
+                    audio_np,
+                    language="en",
+                    vad_filter=True,
+                    initial_prompt=initial_prompt,
+                )
+                text = " ".join(seg.text.strip() for seg in en_segments).strip()
         return text, round((time.perf_counter() - t0) * 1000.0, 2)
 
 
