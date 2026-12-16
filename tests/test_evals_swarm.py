@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 from evals.offline_swarm import DEFAULT_SCENARIOS_PATH, load_scenarios
 from evals.run_benchmark import run_benchmark
 
@@ -26,7 +28,13 @@ def test_scenarios_json_has_exact_50_balanced_cases() -> None:
             assert sc.get("paired_english_id") in ids
 
 
-def test_full_offline_swarm_benchmark_passes_all_prd_release_gates(tmp_path: Path) -> None:
+def test_full_offline_swarm_benchmark_passes_all_prd_release_gates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Isolate deterministic unit test from live local Ollama / Gemini API keys in .env
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:1")
+
     results = run_benchmark(
         scenarios_path=DEFAULT_SCENARIOS_PATH,
         report_dir=tmp_path,

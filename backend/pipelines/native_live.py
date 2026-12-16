@@ -108,8 +108,8 @@ class NativeLivePipeline:
                     tool_data=tool_result.data if tool_result else {},
                     history_text=history_text,
                 )
-            except (RuntimeError, OSError, ValueError) as exc:
-                logger.debug("Gemini Live unavailable (%s); using grounded fallback.", exc)
+            except Exception as exc:
+                logger.warning("Gemini Live unavailable (%s); using grounded fallback.", exc)
                 fallback_used = True
         else:
             fallback_used = not bool(api_key)

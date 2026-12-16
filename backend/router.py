@@ -1255,8 +1255,8 @@ async def synthesize_with_routed_model(
                 contents=flash_prompt,
             )
             candidate_text = (response.text or "").strip()
-        except (RuntimeError, OSError, ValueError) as exc:
-            logger.debug("Gemini Flash unavailable (%s); falling back to grounded formatter.", exc)
+        except Exception as exc:
+            logger.warning("Gemini Flash unavailable (%s); falling back to grounded formatter.", exc)
 
     # Post-Generation Deterministic Faithfulness Guardrail
     if candidate_text:
