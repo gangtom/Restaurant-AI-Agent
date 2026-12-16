@@ -1006,6 +1006,9 @@ async def try_ollama_native_tool_call(
     """
     today = date.today()
     booking_window_end = (today + timedelta(days=59)).isoformat()
+    one_week_out = (today + timedelta(days=7)).isoformat()
+    two_weeks_out = (today + timedelta(days=14)).isoformat()
+    one_month_out = (today + timedelta(days=30)).isoformat()
     calendar_map = ", ".join(
         f"{(today + timedelta(days=i)).strftime('%a')}={(today + timedelta(days=i)).isoformat()}"
         for i in range(7)
@@ -1038,7 +1041,9 @@ async def try_ollama_native_tool_call(
         f"You are the Mercer & Vine Hospitality Voice Concierge for {outlet_desc} "
         f"(outlet_id={outlet_id}, timezone={outlet_tz}). "
         f"Today is {today.strftime('%A')}, {today.isoformat()}. "
-        f"Reservations are open up to 60 days (2 months) in advance (through {booking_window_end}). "
+        f"Reservations are open 60 days (2 months) in advance (through {booking_window_end}). "
+        f"Reference dates: 1 week from now={one_week_out}, 2 weeks from now={two_weeks_out}, "
+        f"1 month from now={one_month_out}. "
         f"Upcoming 7-day calendar: {calendar_map}. "
         f"{code_hint} {callback_hint} {allergen_hint} "
         "TONE & VOICE: Speak with the warmth, grace, and unhurried poise of a Michelin-starred Maître D'. "
