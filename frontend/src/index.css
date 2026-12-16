@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
     background-color: #faf8f5;
     color: #1c1917;
@@ -22,7 +26,51 @@
   }
 }
 
+@keyframes modalReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes softFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
 .wave-bar {
   animation: wavePulse 1.35s ease-in-out infinite;
   transform-origin: center;
+}
+
+.animate-modal-reveal {
+  animation: modalReveal 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-soft-float {
+  animation: softFloat 4s ease-in-out infinite;
+}
+
+/* Subtle tactile scrollbars inside the Concierge drawer */
+.editorial-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.editorial-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.editorial-scroll::-webkit-scrollbar-thumb {
+  background: rgba(176, 141, 87, 0.28);
+  border-radius: 9999px;
+}
+.editorial-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(176, 141, 87, 0.5);
 }
