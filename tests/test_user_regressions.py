@@ -1,0 +1,330 @@
+"""End-to-end regression suite locking in every real-world bug surfaced during live testing.
+
+Covers:
+1. 60-day (2-month) advance reservations (2 weeks out & 59 days out) + date landmarks in prompt
+2. Phone number normalization (4411243212 -> 441-124-3212) so TTS never reads billions
+3. Persistent callback memory across 8+ turns + updating callback contact (e.g., wife's number)
+4. No canned policy dump on casual greetings; direct conversational replies in 1 Ollama call;
+   get_outlet_policy excluded from rigid template fast-path
+5. Unparseable leaked Ollama JSON is discarded (never shown to guest or saved to SessionMemory)
+6. Dynamic OLLAMA_MODEL loading from env + think=False payload for Gemma 4 / Qwen 3
+7. PyAV 17+ audio decoder never passes removed metadata_errors kwarg to av.open()
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import types
+from datetime import date, timedelta
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from backend.pipelines.cascaded import CascadedPipeline, _decode_audio_to_16k_float32
+from backend.router import (
+    STRUCTURED_FACTUAL_TOOLS,
+    IntentRouter,
+    try_ollama_native_tool_call,
+)
+from backend.session_memory import SessionMemory
+from backend.telemetry import TelemetryManager
+from backend.tools import ConciergeTools
+from data.seed_restaurants import seed_database
+
+
+def test_reservations_open_two_weeks_and_two_months_out(tmp_path: Path) -> None:
+    """Regression: Fine-dining reservations must succeed 2 weeks (14d) and 2 months (59d) ahead."""
+    db_path = tmp_path / "adv_60d.db"
+    today = date.today()
+    seed_database(db_path=db_path, start_date=today, days=60)
+    tools = ConciergeTools(db_path=db_path)
+
+    two_weeks = (today + timedelta(days=14)).isoformat()
+    two_months = (today + timedelta(days=59)).isoformat()
+
+    avail_14 = tools.execute(
+        "check_availability",
+        {
+            "outlet_id": "mia_brickell",
+            "reservation_date": two_weeks,
+            "start_time": "19:30",
+            "party_size": 4,
+        },
+    )
+    assert avail_14.data["available"] is True
+
+    booked_59 = tools.execute(
+        "create_reservation",
+        {
+            "outlet_id": "nyc_soho",
+            "reservation_date": two_months,
+            "start_time": "20:00",
+            "party_size": 2,
+            "guest_name": "Test Guest",
+            "guest_contact": "441-124-3212",
+        },
+    )
+    assert booked_59.data["success"] is True
+    assert booked_59.data["reservation"]["reservation_date"] == two_months
+
+
+def test_phone_number_normalized_to_hyphenated_format(tmp_path: Path) -> None:
+    """Regression: 10-digit phone numbers must normalize to XXX-XXX-XXXX (never raw billions)."""
+    db_path = tmp_path / "phone_norm.db"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+    tools = ConciergeTools(db_path=db_path)
+
+    raw_10 = tools.execute(
+        "request_host_callback",
+        {
+            "outlet_id": "mia_brickell",
+            "guest_contact": "4411243212",
+            "reason": "December 24th reservation",
+        },
+    )
+    assert raw_10.data["success"] is True
+    assert raw_10.data["guest_contact"] == "441-124-3212"
+    assert "441-124-3212" in raw_10.data["message"]
+    assert "4411243212" not in raw_10.data["message"]
+
+    raw_11 = tools.execute(
+        "request_host_callback",
+        {
+            "outlet_id": "mia_brickell",
+            "guest_contact": "+1 (440) 312-1293",
+            "reason": "Anniversary dinner",
+        },
+    )
+    assert raw_11.data["guest_contact"] == "440-312-1293"
+
+    email_res = tools.execute(
+        "request_host_callback",
+        {
+            "outlet_id": "mia_brickell",
+            "guest_contact": "guest@example.com",
+            "reason": "Menu inquiry",
+        },
+    )
+    assert email_res.data["guest_contact"] == "guest@example.com"
+
+
+def test_callback_memory_persists_across_many_turns_and_updates_contact(tmp_path: Path) -> None:
+    """Regression: Scheduled callbacks must persist in SessionMemory even after 6+ follow-up turns."""
+    db_path = tmp_path / "cb_mem.db"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+    tools = ConciergeTools(db_path=db_path)
+    memory = SessionMemory()
+
+    # Initial callback logged
+    cb1 = tools.execute(
+        "request_host_callback",
+        {
+            "outlet_id": "mia_brickell",
+            "guest_contact": "440-312-1293",
+            "reason": "Miami trip in two weeks",
+        },
+    )
+    memory.update_from_tool_result("request_host_callback", {"outlet_id": "mia_brickell"}, cb1.data)
+    assert memory.last_callback is not None
+    assert memory.last_callback["guest_contact"] == "440-312-1293"
+
+    # Guest switches to wife's phone number (unformatted 10 digits)
+    cb2 = tools.execute(
+        "request_host_callback",
+        {
+            "outlet_id": "mia_brickell",
+            "guest_contact": "4411243212",
+            "reason": "Call my wife regarding Miami reservations",
+        },
+    )
+    memory.update_from_tool_result("request_host_callback", {"outlet_id": "mia_brickell"}, cb2.data)
+    assert memory.last_callback["guest_contact"] == "441-124-3212"
+
+    # Simulate 6+ follow-up conversational turns (previously scrolled out of 6-msg window)
+    for i in range(6):
+        memory.add_turn(f"Follow-up question {i}", f"Concierge answer {i}")
+
+    # Verify Ollama prompt still receives the scheduled callback + >6 history messages + 2-week landmark
+    captured_payload: dict = {}
+
+    async def fake_post(url: str, json: dict) -> MagicMock:
+        captured_payload.update(json)
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "message": {
+                "content": "Yes, our Miami Brickell host desk is scheduled to call 441-124-3212."
+            }
+        }
+        return resp
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value.post.side_effect = fake_post
+
+    with patch("backend.router.httpx.AsyncClient", return_value=mock_client):
+        result = asyncio.run(
+            try_ollama_native_tool_call(
+                user_text="Will I get a callback?",
+                outlet_id="mia_brickell",
+                outlet_tz="America/New_York",
+                memory=memory,
+            )
+        )
+
+    assert result == (
+        "__direct_reply__",
+        {"text": "Yes, our Miami Brickell host desk is scheduled to call 441-124-3212."},
+    )
+    sys_prompt = captured_payload["messages"][0]["content"]
+    assert "441-124-3212" in sys_prompt
+    assert "60 days" in sys_prompt
+    assert "2 weeks from now=" in sys_prompt
+    # 1 system + 12 history messages + 1 current user message = 14 messages (not truncated to 6!)
+    assert len(captured_payload["messages"]) == 14
+
+
+def test_greetings_do_not_dump_canned_policy_and_policy_is_not_rigid_template(
+    tmp_path: Path,
+) -> None:
+    """Regression: Casual greetings must not force get_outlet_policy; policy replies stay targeted."""
+    db_path = tmp_path / "greet.db"
+    tel_path = tmp_path / "tel.jsonl"
+    seed_database(db_path=db_path, start_date=date.today(), days=7)
+    tools = ConciergeTools(db_path=db_path)
+    router = IntentRouter(tools=tools)
+
+    # 1. Offline router fallback on greeting does NOT force get_outlet_policy
+    dec = router.route("Hello, how are you doing today?", active_outlet_id="nyc_soho")
+    assert dec.intent == "general_hospitality"
+    assert dec.tool_name is None
+
+    # 2. get_outlet_policy is NOT in rigid STRUCTURED_FACTUAL_TOOLS
+    assert "get_outlet_policy" not in STRUCTURED_FACTUAL_TOOLS
+
+    # 3. Direct conversational reply flows through CascadedPipeline without dumping policy
+    pipeline = CascadedPipeline(tools=tools, telemetry=TelemetryManager(tel_path))
+    with patch(
+        "backend.pipelines.cascaded.try_ollama_native_tool_call",
+        new=AsyncMock(
+            return_value=(
+                "__direct_reply__",
+                {"text": "I'm doing wonderfully, thank you! How may I assist you this evening?"},
+            )
+        ),
+    ):
+        out = asyncio.run(
+            pipeline.process_turn(
+                session_id="sess-greet",
+                outlet_id="nyc_soho",
+                user_text="Hello, how are you doing today?",
+            )
+        )
+
+    assert "wonderfully" in out["reply"]
+    assert "Corkage" not in out["reply"]
+    assert "Valet" not in out["reply"]
+
+
+def test_unparseable_leaked_json_is_discarded_not_shown_to_guest() -> None:
+    """Regression: Unparseable leaked JSON from Ollama must return None, never __direct_reply__."""
+    broken_json = '{"name": "check_availability", "parameters": {broken_unclosed'
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"message": {"content": broken_json}}
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value.post.return_value = mock_resp
+
+    with patch("backend.router.httpx.AsyncClient", return_value=mock_client):
+        result = asyncio.run(
+            try_ollama_native_tool_call(
+                user_text="Is there a table available?",
+                outlet_id="nyc_soho",
+                outlet_tz="America/New_York",
+            )
+        )
+
+    assert result is None
+
+
+def test_dynamic_ollama_model_env_and_think_false_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: OLLAMA_MODEL must be read dynamically from env and send think=False for Gemma 4."""
+    monkeypatch.setenv("OLLAMA_MODEL", "gemma4:12b")
+    captured: dict = {}
+
+    async def fake_post(url: str, json: dict) -> MagicMock:
+        captured.update(json)
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"message": {"content": "Good evening!"}}
+        return resp
+
+    mock_client = AsyncMock()
+    mock_client.__aenter__.return_value.post.side_effect = fake_post
+
+    with patch("backend.router.httpx.AsyncClient", return_value=mock_client):
+        asyncio.run(
+            try_ollama_native_tool_call(
+                user_text="Hello",
+                outlet_id="nyc_soho",
+                outlet_tz="America/New_York",
+            )
+        )
+
+    assert captured["model"] == "gemma4:12b"
+    assert captured["think"] is False
+    assert captured["keep_alive"] == "10m"
+
+
+def test_pyav_decoder_does_not_pass_removed_metadata_errors_kwarg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: PyAV 17+ removed metadata_errors from av.open(); decoder must not pass it."""
+    import numpy as np
+
+    open_kwargs_seen: list[dict] = []
+
+    class FakeFrame:
+        def to_ndarray(self):
+            return np.array([[16384, -16384]], dtype=np.int16)
+
+    class FakeResampler:
+        def __init__(self, **kwargs):
+            pass
+
+        def resample(self, frame):
+            return [FakeFrame()] if frame is not None else []
+
+    class FakeStream:
+        type = "audio"
+
+    class FakeContainer:
+        def __init__(self):
+            self.streams = [FakeStream()]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def decode(self, stream):
+            yield FakeFrame()
+
+    def fake_av_open(path: str, **kwargs):
+        if "metadata_errors" in kwargs:
+            raise TypeError("open() got an unexpected keyword argument 'metadata_errors'")
+        open_kwargs_seen.append(kwargs)
+        return FakeContainer()
+
+    fake_av = types.SimpleNamespace(open=fake_av_open, AudioResampler=FakeResampler)
+    monkeypatch.setitem(sys.modules, "av", fake_av)
+
+    dummy_file = tmp_path / "sample.webm"
+    dummy_file.write_bytes(b"fake-audio")
+
+    pcm = _decode_audio_to_16k_float32(str(dummy_file))
+    assert len(pcm) == 2
+    assert pcm.dtype == np.float32
+    assert open_kwargs_seen == [{"mode": "r"}]
